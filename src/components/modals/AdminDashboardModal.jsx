@@ -91,6 +91,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
   useEffect(() => {
     if (isOpen) {
       fetchLicenses();
+      setGeneratedKey(null);
     }
   }, [isOpen]);
 
@@ -174,8 +175,8 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
   // Send Machine ID to Offline Keygen Tab
   const handleSelectForKeygen = (mid) => {
     setKeygenMid(mid);
+    setGeneratedKey(null);
     setActiveTab('keygen');
-    handleGenerateKey(mid, keygenPlan);
   };
 
   // Generate Offline Cryptographic Key (HMAC-SHA256)
@@ -319,7 +320,10 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('keygen')}
+            onClick={() => {
+              setActiveTab('keygen');
+              setGeneratedKey(null);
+            }}
             className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
               activeTab === 'keygen'
                 ? 'border-amber-500 text-amber-700 bg-white shadow-2xs'
@@ -558,7 +562,10 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                   <input
                     type="text"
                     value={keygenMid}
-                    onChange={(e) => setKeygenMid(e.target.value)}
+                    onChange={(e) => {
+                      setKeygenMid(e.target.value);
+                      setGeneratedKey(null);
+                    }}
                     placeholder="Enter customer machine ID (e.g. 4b89f10a-7c32-4d51-9ef2-12a456789abc)"
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white shadow-2xs transition-colors"
                   />
@@ -575,7 +582,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                         type="button"
                         onClick={() => {
                           setKeygenPlan(plan.code);
-                          if (keygenMid) handleGenerateKey(keygenMid, plan.code);
+                          setGeneratedKey(null);
                         }}
                         className={`p-2.5 rounded-xl border text-xs font-bold transition-all text-left cursor-pointer shadow-2xs ${
                           keygenPlan === plan.code
