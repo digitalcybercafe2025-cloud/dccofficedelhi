@@ -16,6 +16,8 @@ export default function PhotoStudioWorkspace({
   isEnhancingPhoto,
   copies,
   onChangeCopies,
+  selectedSize,
+  onSelectSize,
   onAddToPrintPreview,
   onOpenSizeModal,
   onOpenColorModal,
@@ -32,6 +34,8 @@ export default function PhotoStudioWorkspace({
   canRedo,
   printQueue,
   onDeleteRow,
+  onRestoreRow,
+  onDeleteSinglePhoto,
   marginX,
   marginY,
   layoutFormat,
@@ -124,6 +128,7 @@ export default function PhotoStudioWorkspace({
         <ToolsPanel
           copies={copies}
           onChangeCopies={onChangeCopies}
+          selectedSize={selectedSize}
           onAddToPrintPreview={handleAddToPrintPreviewWithCrop}
           onOpenSizeModal={onOpenSizeModal}
           onOpenColorModal={onOpenColorModal}
@@ -139,6 +144,8 @@ export default function PhotoStudioWorkspace({
         <PhotoEditor
           ref={photoEditorRef}
           activeCustomer={activeCustomer}
+          selectedSize={selectedSize}
+          onSelectSize={onSelectSize}
           onUpdateCustomerPhoto={onUpdateCustomerPhoto}
           onRemoveBackground={onRemoveBackground}
           isProcessingBg={isProcessingBg}
@@ -159,7 +166,10 @@ export default function PhotoStudioWorkspace({
         <div className="flex-1 overflow-hidden flex flex-col">
           <PrintPreview
             queueItems={printQueue}
+            selectedSize={selectedSize}
             onDeleteRow={onDeleteRow}
+            onRestoreRow={onRestoreRow}
+            onDeleteSinglePhoto={onDeleteSinglePhoto}
             marginX={marginX}
             marginY={marginY}
           />

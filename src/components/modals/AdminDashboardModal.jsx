@@ -257,29 +257,29 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 select-none animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 select-none animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden text-slate-100 animate-in zoom-in-95 duration-150"
+        className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden text-slate-800 animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950/30">
+        {/* Header - Clean Day Mode */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-blue-50/40">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-inner">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 shadow-2xs">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-black text-white tracking-tight">
+                <h3 className="text-base font-black text-slate-900 tracking-tight">
                   Master Subscription & Hardware Manager
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs">
                   Super Admin
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Real-time Supabase Telemetry, Instant Plan Activation, Kill Switch & Offline Keygen
               </p>
             </div>
@@ -289,29 +289,29 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
             <button
               onClick={fetchLicenses}
               disabled={isLoading}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50 border border-slate-200"
               title="Refresh Licenses"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-400' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
             </button>
             <button
               onClick={onClose}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white transition-colors cursor-pointer"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 transition-colors cursor-pointer border border-slate-200"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="flex items-center gap-2 px-6 pt-3 border-b border-slate-800 bg-slate-950/40">
+        {/* Tab Navigation - Clean Day Mode */}
+        <div className="flex items-center gap-2 px-6 pt-3 border-b border-slate-200 bg-slate-50/70">
           <button
             type="button"
             onClick={() => setActiveTab('licenses')}
             className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
               activeTab === 'licenses'
-                ? 'border-blue-500 text-blue-400 bg-slate-800/60'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+                ? 'border-blue-600 text-blue-700 bg-white shadow-2xs'
+                : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -322,8 +322,8 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
             onClick={() => setActiveTab('keygen')}
             className={`px-4 py-2.5 rounded-t-xl text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
               activeTab === 'keygen'
-                ? 'border-amber-500 text-amber-400 bg-slate-800/60'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+                ? 'border-amber-500 text-amber-700 bg-white shadow-2xs'
+                : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100'
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
@@ -333,38 +333,38 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
 
         {/* TAB 1: Live Cloud Licenses Table */}
         {activeTab === 'licenses' && (
-          <div className="flex-1 flex flex-col overflow-hidden p-6 gap-4">
+          <div className="flex-1 flex flex-col overflow-hidden p-6 gap-4 bg-[#f8fafc]">
             {/* Search Bar & Summary Stats */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="relative w-full sm:w-80">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Search by Cafe, Mobile, Machine ID, Status..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                  className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 transition-colors shadow-2xs"
                 />
               </div>
 
-              <div className="flex items-center gap-3 text-xs text-slate-400 self-end sm:self-auto">
-                <span>Total: <strong className="text-white">{licenses.length}</strong></span>
-                <span>Active: <strong className="text-emerald-400">{licenses.filter((l) => l.status === 'active' || l.status === 'lifetime').length}</strong></span>
-                <span>Blocked: <strong className="text-rose-400">{licenses.filter((l) => l.status === 'blocked').length}</strong></span>
+              <div className="flex items-center gap-3 text-xs text-slate-600 self-end sm:self-auto font-medium">
+                <span>Total: <strong className="text-slate-900 font-bold">{licenses.length}</strong></span>
+                <span>Active: <strong className="text-emerald-600 font-bold">{licenses.filter((l) => l.status === 'active' || l.status === 'lifetime').length}</strong></span>
+                <span>Blocked: <strong className="text-rose-600 font-bold">{licenses.filter((l) => l.status === 'blocked').length}</strong></span>
               </div>
             </div>
 
             {/* Error Message */}
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
                 {errorMsg}
               </div>
             )}
 
-            {/* Table Container */}
-            <div className="flex-1 overflow-auto rounded-2xl border border-slate-800 bg-slate-950/50">
+            {/* Table Container - Day Mode */}
+            <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-900/90 sticky top-0 z-10 border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider font-bold">
+                <thead className="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-slate-500 uppercase text-[10px] tracking-wider font-bold">
                   <tr>
                     <th className="py-3 px-4">Cafe / Contact</th>
                     <th className="py-3 px-4">Machine ID</th>
@@ -373,17 +373,17 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                     <th className="py-3 px-4 text-right">Subscription Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60 font-medium">
+                <tbody className="divide-y divide-slate-100 font-medium">
                   {isLoading ? (
                     <tr>
                       <td colSpan={5} className="py-12 text-center text-slate-500">
-                        <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-400" />
+                        <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-600" />
                         Fetching clients from Supabase cloud database...
                       </td>
                     </tr>
                   ) : filteredLicenses.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-slate-500">
+                      <td colSpan={5} className="py-12 text-center text-slate-400">
                         No client installations found matching your query.
                       </td>
                     </tr>
@@ -394,19 +394,19 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                       const selectedPlanCode = selectedRowPlans[item.machine_id] || item.plan || '12M';
 
                       return (
-                        <tr key={item.machine_id} className="hover:bg-slate-800/40 transition-colors">
+                        <tr key={item.machine_id} className="hover:bg-slate-50/80 transition-colors">
                           {/* Shop & Contact */}
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 flex-shrink-0">
+                              <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 flex-shrink-0">
                                 <Store className="w-4 h-4" />
                               </div>
                               <div>
-                                <p className="font-bold text-white text-xs leading-snug">
+                                <p className="font-bold text-slate-900 text-xs leading-snug">
                                   {item.shop_name || 'Unnamed Cyber Cafe'}
                                 </p>
-                                <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                                  <Phone className="w-3 h-3 text-slate-500" />
+                                <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                                  <Phone className="w-3 h-3 text-slate-400" />
                                   <span>{item.mobile_number || 'No Mobile'}</span>
                                 </p>
                               </div>
@@ -414,7 +414,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                           </td>
 
                           {/* Machine ID */}
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-300">
+                          <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate max-w-[150px]" title={item.machine_id}>
                                 {item.machine_id}
@@ -422,25 +422,25 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                               <button
                                 type="button"
                                 onClick={() => navigator.clipboard.writeText(item.machine_id)}
-                                className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-white"
+                                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-800"
                                 title="Copy Machine ID"
                               >
                                 <Copy className="w-3 h-3" />
                               </button>
                             </div>
-                            <span className="text-[10px] text-slate-500">
-                              v{item.app_version || '2.0.2'} • {item.platform || 'win32'}
+                            <span className="text-[10px] text-slate-400">
+                              v{item.app_version || '2.0.5'} • {item.platform || 'win32'}
                             </span>
                           </td>
 
                           {/* Plan & Expiry */}
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-1.5">
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
                                 {item.plan || 'TRIAL'}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p className="text-[11px] text-slate-500 mt-1">
                               Expires: {item.expiry_date ? new Date(item.expiry_date).toLocaleDateString() : 'N/A'}
                             </p>
                           </td>
@@ -448,15 +448,15 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                           {/* Status */}
                           <td className="py-3 px-4">
                             {isBlocked ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
                                 <Ban className="w-3 h-3" /> Blocked
                               </span>
                             ) : item.status === 'lifetime' ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200">
                                 <Award className="w-3 h-3" /> Lifetime
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 <CheckCircle2 className="w-3 h-3" /> Active
                               </span>
                             )}
@@ -469,7 +469,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                               <select
                                 value={selectedPlanCode}
                                 onChange={(e) => handleRowPlanChange(item.machine_id, e.target.value)}
-                                className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-blue-500"
+                                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs"
                               >
                                 {PLAN_OPTIONS.map((p) => (
                                   <option key={p.code} value={p.code}>
@@ -483,7 +483,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                                 type="button"
                                 disabled={isCurrentAction}
                                 onClick={() => handleActivateWithPlan(item.machine_id)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold transition-all shadow-xs cursor-pointer flex items-center gap-1"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold transition-all shadow-xs cursor-pointer flex items-center gap-1"
                                 title="Activate client in Supabase cloud"
                               >
                                 {isCurrentAction ? (
@@ -498,7 +498,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                               <button
                                 type="button"
                                 onClick={() => handleSelectForKeygen(item.machine_id)}
-                                className="px-2 py-1 rounded-lg bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-all cursor-pointer"
+                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold transition-all cursor-pointer shadow-2xs"
                                 title="Generate offline HMAC key for this Machine ID"
                               >
                                 Gen Key
@@ -509,10 +509,10 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                                 type="button"
                                 disabled={isCurrentAction}
                                 onClick={() => handleToggleBlock(item.machine_id, item.status)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 shadow-2xs ${
                                   isBlocked
-                                    ? 'bg-blue-600 hover:bg-blue-500 text-white'
-                                    : 'bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40'
+                                    ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300'
                                 }`}
                                 title={isBlocked ? 'Unblock client' : 'Block and lock client immediately'}
                               >
@@ -533,17 +533,17 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
 
         {/* TAB 2: Built-in Offline Cryptographic Key Generator */}
         {activeTab === 'keygen' && (
-          <div className="flex-1 overflow-auto p-6 flex flex-col gap-6">
-            <div className="max-w-2xl bg-slate-950/70 border border-slate-800 rounded-2xl p-6 space-y-5">
+          <div className="flex-1 overflow-auto p-6 flex flex-col gap-6 bg-[#f8fafc]">
+            <div className="max-w-2xl bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-sm">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 shadow-2xs">
                   <KeyRound className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-white">
+                  <h4 className="text-sm font-bold text-slate-900">
                     Offline Cryptographic Key Generator
                   </h4>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-500">
                     Generates tamper-proof HMAC-SHA256 activation keys bound to the client's Machine ID.
                   </p>
                 </div>
@@ -552,7 +552,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
               {/* Input Form */}
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
                     Customer Machine ID
                   </label>
                   <input
@@ -560,12 +560,12 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                     value={keygenMid}
                     onChange={(e) => setKeygenMid(e.target.value)}
                     placeholder="Enter customer machine ID (e.g. 4b89f10a-7c32-4d51-9ef2-12a456789abc)"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 focus:bg-white shadow-2xs transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-1.5">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
                     Select Plan Duration
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -577,10 +577,10 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                           setKeygenPlan(plan.code);
                           if (keygenMid) handleGenerateKey(keygenMid, plan.code);
                         }}
-                        className={`p-2.5 rounded-xl border text-xs font-bold transition-all text-left cursor-pointer ${
+                        className={`p-2.5 rounded-xl border text-xs font-bold transition-all text-left cursor-pointer shadow-2xs ${
                           keygenPlan === plan.code
-                            ? 'bg-amber-500/15 border-amber-500 text-amber-300 ring-1 ring-amber-500'
-                            : 'bg-slate-900 border-slate-850 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                            ? 'bg-amber-50 border-amber-500 text-amber-900 ring-2 ring-amber-500/20'
+                            : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                         }`}
                       >
                         <p>{plan.label}</p>
@@ -592,7 +592,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                 <button
                   type="button"
                   onClick={() => handleGenerateKey(keygenMid, keygenPlan)}
-                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-900/40 transition-all cursor-pointer active:scale-98"
+                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-amber-500/20 transition-all cursor-pointer active:scale-98"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>Generate Cryptographic Activation Key</span>
@@ -601,28 +601,28 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
 
               {/* Generated Result Box */}
               {generatedKey && (
-                <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3 animate-in fade-in">
+                <div className="bg-amber-50/60 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3 animate-in fade-in">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-amber-400 uppercase tracking-wider">
+                    <span className="font-bold text-amber-900 uppercase tracking-wider">
                       Generated Key ({generatedKey.plan})
                     </span>
-                    <span className="text-slate-400">Deterministic HMAC-SHA256</span>
+                    <span className="text-slate-500">Deterministic HMAC-SHA256</span>
                   </div>
 
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
-                    <code className="text-base font-black font-mono tracking-wider text-emerald-400 select-all">
+                  <div className="bg-white border border-amber-200 rounded-xl p-3 flex items-center justify-between gap-3 shadow-xs">
+                    <code className="text-base font-black font-mono tracking-wider text-emerald-700 select-all">
                       {generatedKey.key}
                     </code>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={handleCopyGeneratedKey}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-slate-200"
                       >
                         {copiedKey ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            <span className="text-emerald-400">Copied</span>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span className="text-emerald-700">Copied</span>
                           </>
                         ) : (
                           <>
@@ -634,7 +634,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                       <button
                         type="button"
                         onClick={() => handleSendKeyWhatsApp('')}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         <span>WhatsApp</span>
@@ -642,7 +642,7 @@ export default function AdminDashboardModal({ isOpen, onClose, currentMachineId 
                     </div>
                   </div>
 
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-500">
                     The client can paste this key into their lock screen offline. It will immediately unlock the application and extend their validity.
                   </p>
                 </div>

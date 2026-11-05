@@ -1,3 +1,5 @@
+import { createMultiPagePdfFromImages } from './pdfGenerator';
+
 export const API_BASE_URL = 'http://127.0.0.1:5005';
 export const API_BASE = `${API_BASE_URL}/api`;
 
@@ -134,6 +136,9 @@ export async function generateA4Sheet(items, format = 'PNG', options = {}) {
         format,
         marginX: options.marginX || 16,
         marginY: options.marginY || 24,
+        cols: options.cols || 6,
+        widthMm: options.widthMm || 35,
+        heightMm: options.heightMm || 45,
         addBorder: options.addBorder !== false
       })
     });
@@ -237,7 +242,8 @@ export async function generateIDCardSheet(items, format = 'PNG', options = {}) {
         marginX: options.marginX || 16,
         marginY: options.marginY || 24,
         cardGap: options.cardGap !== undefined ? options.cardGap : 10,
-        previewWidth: options.previewWidth || 240
+        previewWidth: options.previewWidth || 240,
+        lockedRows: options.lockedRows || []
       })
     });
     const data = await res.json();
@@ -248,6 +254,30 @@ export async function generateIDCardSheet(items, format = 'PNG', options = {}) {
     throw err;
   }
 }
+
+export async function exportSpecialCardSheet(imageData, format = 'PNG') {
+  try {
+    const res = await fetch(`${API_BASE}/special-card/export`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        imageData,
+        format
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Special card export failed');
+    return data;
+  } catch (err) {
+    console.error('exportSpecialCardSheet error:', err);
+    throw err;
+  }
+}
+
 
 export async function convertPdfToImage(pdfData, pageNumber = 0, dpi = 300, password = null, cardType = 'aadhaar') {
   try {
@@ -344,6 +374,28 @@ export async function perspectiveCropImage(imageDataUrl, points, targetAspect = 
   }
 }
 
+export async function autoDeskewIDCard(imageDataUrl) {
+  try {
+    const res = await fetch(`${API_BASE}/idcard/auto-deskew`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ image: imageDataUrl })
+    });
+    return await parseApiResponse(res, 'Auto deskew failed');
+  } catch (err) {
+    console.warn('autoDeskewIDCard fallback to original:', err);
+    return {
+      success: true,
+      dataUrl: imageDataUrl,
+      detected: false
+    };
+  }
+}
+
 export async function detectDocumentCorners(imageDataUrl) {
   try {
     const res = await fetch(`${API_BASE}/idcard/detect-corners`, {
@@ -434,6 +486,66 @@ export async function applyScanEffect(imageDataUrl, mode = 'magic_color') {
     console.error('Client scan effect error:', clientErr);
     return { success: true, dataUrl: imageDataUrl, mode };
   }
+}
+
+export async function autoCropDocument(imageDataUrl) {
+  try {
+    const res = await fetch(`${API_BASE}/document/auto-crop`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ image: imageDataUrl })
+    });
+    return await parseApiResponse(res, 'Document auto crop failed');
+  } catch (err) {
+    console.warn('autoCropDocument backend failed, falling back to original:', err);
+    return {
+      success: true,
+      dataUrl: imageDataUrl,
+      detected: false
+    };
+  }
+}
+
+export async function compileDocumentPdf(imagesArray) {
+  const normalizedImages = (imagesArray || []).map(img => {
+    if (typeof img === 'string') {
+      return { dataUrl: img, width: 2480, height: 3508 };
+    }
+    return img;
+  });
+
+  const base64Strings = normalizedImages.map(img => img.dataUrl);
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+    const res = await fetch(`${API_BASE}/document/compile-pdf`, {
+      method: 'POST',
+      mode: 'cors',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ images: base64Strings })
+    });
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.pdfDataUrl) return data;
+    }
+  } catch (err) {
+    console.warn('Backend compile-pdf unavailable or timed out, using high-speed client PDF compiler:', err);
+  }
+
+  // Pure client-side PDF compiler: 100% offline, zero-dependency, ultra-fast
+  return createMultiPagePdfFromImages(normalizedImages);
 }
 
 

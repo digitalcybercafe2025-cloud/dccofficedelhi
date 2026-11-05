@@ -1,19 +1,19 @@
 {
   "name": "digital-cyber-cafe-passport-maker",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "Digital Cyber Cafe - Multi-Customer Passport Photo Maker Desktop App",
   "main": "main.js",
   "scripts": {
-    "dev:vite": "vite",
-    "build:vite": "vite build",
-    "build": "vite build",
-    "dev:backend": "clean_env\\Scripts\\python.exe backend/app.py",
-    "build:backend": "clean_env\\Scripts\\python.exe scripts/build_backend.py",
-    "dev": "concurrently -k \"npm run dev:vite\" \"clean_env\\Scripts\\python.exe backend/app.py\" \"wait-on http://localhost:5173 && electron .\"",
-    "start": "electron .",
-    "pack": "vite build && electron-builder --dir",
-    "dist": "vite build && electron-builder",
-    "package-win": "npm run build:vite && npm run build:backend && electron-builder --win"
+    "dev:vite": "node node_modules/vite/bin/vite.js",
+    "build:vite": "node node_modules/vite/bin/vite.js build",
+    "build": "node node_modules/vite/bin/vite.js build",
+    "dev:backend": "python backend/app.py",
+    "build:backend": "python scripts/build_backend.py",
+    "dev": "node node_modules/concurrently/dist/bin/concurrently.js -k \"npm run dev:vite\" \"python backend/app.py\" \"node node_modules/wait-on/bin/wait-on http://localhost:5173 && node_modules\\electron\\dist\\electron.exe --no-sandbox . --dev\"",
+    "start": "node_modules\\electron\\dist\\electron.exe --no-sandbox .",
+    "pack": "node node_modules/vite/bin/vite.js build && node node_modules/electron-builder/cli.js --dir",
+    "dist": "node node_modules/vite/bin/vite.js build && node node_modules/electron-builder/cli.js",
+    "package-win": "node node_modules/vite/bin/vite.js build && node node_modules/electron-builder/cli.js --win"
   },
   "keywords": [
     "passport-photo",

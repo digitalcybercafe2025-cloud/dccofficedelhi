@@ -39,7 +39,7 @@ export const supabase = client;
  * Silent Network-Aware Client Sync
  * Automatically creates/updates registration when internet is detected
  */
-export async function silentSyncWithSupabase(machineId, appVersion = '2.0.2') {
+export async function silentSyncWithSupabase(machineId, appVersion = '2.0.5') {
   if (!machineId || !navigator.onLine) {
     return { synced: false, reason: 'offline_or_no_mid' };
   }

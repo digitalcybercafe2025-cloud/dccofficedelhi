@@ -13,6 +13,7 @@ import {
 export default function ToolsPanel({
   copies,
   onChangeCopies,
+  selectedSize,
   onAddToPrintPreview,
   onOpenSizeModal,
   onOpenColorModal,
@@ -24,7 +25,8 @@ export default function ToolsPanel({
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [customValue, setCustomValue] = useState(copies);
 
-  const presetSizes = [6, 12, 18, 24];
+  const cols = selectedSize?.cols || 6;
+  const presetSizes = selectedSize?.presetCopies || [cols, cols * 2, cols * 3, cols * 4];
 
   const handleCustomSubmit = (e) => {
     e.preventDefault();

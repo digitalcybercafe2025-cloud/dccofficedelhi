@@ -59,7 +59,7 @@ export default function IDCardToolsPanel({
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-3.5 flex flex-col justify-between">
+    <div id="idcard-tools-panel" className="bg-white rounded-xl border border-slate-200 shadow-2xs p-3.5 flex flex-col justify-between">
       <div>
         <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2.5">
           Advanced Tools

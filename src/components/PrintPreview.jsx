@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Printer, Trash2, CheckCircle2 } from 'lucide-react';
+import { Printer, Trash2, CheckCircle2, X, Lock, Unlock } from 'lucide-react';
+import { usePrintLock } from '../context/PrintLockContext';
 
 export default function PrintPreview({
   queueItems,
+  selectedSize,
   onDeleteRow,
+  onRestoreRow,
   marginX = 16,
   marginY = 24
 }) {
   const [selectedRow, setSelectedRow] = useState(null);
+  const [selectedLockedId, setSelectedLockedId] = useState(null);
+
+  const { lockedPrintRows, lockRow, unlockRow, clearLockedRows } = usePrintLock();
 
   // Flatten queue items into individual photos for rendering on the A4 sheet
   const flatPhotos = [];
@@ -22,10 +28,11 @@ export default function PrintPreview({
     }
   });
 
-  // Organize flat photos into rows of 6
-  const COLS = 6;
+  // Organize flat photos into rows matching the adaptive size column count
+  const COLS = selectedSize?.cols || 6;
+  const numRows = Math.max(6, Math.ceil(flatPhotos.length / COLS));
   const rows = [];
-  for (let r = 0; r < 6; r++) {
+  for (let r = 0; r < numRows; r++) {
     const startIdx = r * COLS;
     const endIdx = startIdx + COLS;
     const rowPhotos = flatPhotos.slice(startIdx, endIdx);
@@ -43,7 +50,6 @@ export default function PrintPreview({
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (selectedRow !== null && (e.key === 'Delete' || e.key === 'Backspace')) {
-        // Prevent browser back navigation
         if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
           e.preventDefault();
           onDeleteRow(selectedRow);
@@ -55,12 +61,53 @@ export default function PrintPreview({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedRow, onDeleteRow]);
 
+  // Outside click listener to instantly deselect rows and hide Lock & Delete overlays
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (
+        !e.target.closest('.selectable-row-container') &&
+        !e.target.closest('#preview-header')
+      ) {
+        setSelectedRow(null);
+        setSelectedLockedId(null);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsideClick);
+    return () => window.removeEventListener('pointerdown', handleOutsideClick);
+  }, []);
+
   const handleDeleteSelectedRow = (e, rowIndex) => {
     e.stopPropagation();
     onDeleteRow(rowIndex);
     if (selectedRow === rowIndex) {
       setSelectedRow(null);
     }
+  };
+
+  const handleLockSelectedRow = (e, row) => {
+    e.stopPropagation();
+    lockRow({
+      id: `photo_row_${row.rowIndex}_${Date.now()}`,
+      module: 'PhotoStudio',
+      type: 'photo_row',
+      photos: row.photos.map((p) => ({ id: p.id, code: p.code, image: p.image })),
+      cols: COLS,
+      widthMm: selectedSize?.widthMm || 35,
+      heightMm: selectedSize?.heightMm || 45,
+      aspectRatio: `${selectedSize?.widthMm || 35} / ${selectedSize?.heightMm || 45}`
+    });
+    // Remove from active queue to guarantee zero duplication on sheet
+    onDeleteRow(row.rowIndex);
+    setSelectedRow(null);
+  };
+
+  const handleUnlockRow = (e, item) => {
+    e.stopPropagation();
+    unlockRow(item.id);
+    if (item.type === 'photo_row' && item.photos?.length > 0 && onRestoreRow) {
+      onRestoreRow(item.photos);
+    }
+    setSelectedLockedId(null);
   };
 
   return (
@@ -110,9 +157,99 @@ export default function PrintPreview({
           style={{
             padding: `${marginY}px ${marginX}px`
           }}
-          onClick={() => setSelectedRow(null)}
+          onClick={() => {
+            setSelectedRow(null);
+            setSelectedLockedId(null);
+          }}
         >
-          {/* Photos Grid Rows */}
+          {/* Cross-Module Persistent Locked Rows (Rendered inline with exact margins, zero black shadow) */}
+          {lockedPrintRows && lockedPrintRows.length > 0 && (
+            <div className="flex flex-col gap-2 w-full mb-2">
+              {lockedPrintRows.map((item, lIdx) => {
+                const isLockedSelected = selectedLockedId === item.id;
+                const isIdCard = item.type === 'idcard_row' || item.type === 'idcard_pair' || item.type === 'idcard';
+                const isPhotoRow = item.type === 'photo_row';
+
+                return (
+                  <div
+                    key={item.id || lIdx}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedLockedId(isLockedSelected ? null : item.id);
+                      setSelectedRow(null);
+                    }}
+                    className={`selectable-row-container relative group bg-white shadow-2xs border-2 border-amber-400 rounded-lg p-1 transition-all cursor-pointer ${
+                      isLockedSelected ? 'ring-2 ring-amber-500 ring-offset-1 bg-amber-50/20' : 'hover:border-amber-500'
+                    }`}
+                    title="Locked Row - Click to highlight or unlock"
+                  >
+                    {/* Row Lock Badge with Inline Unlock Button (Zero black shadow) */}
+                    <div
+                      data-html2canvas-ignore="true"
+                      className="absolute -top-3 left-2 z-20 bg-amber-600 text-white text-[9px] font-bold px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1.5 no-print select-none"
+                    >
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>Locked {isPhotoRow ? `Row (${item.photos?.length || 6} Photos)` : 'ID Card'}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleUnlockRow(e, item)}
+                        className="ml-1 px-1.5 py-0.2 bg-amber-800 hover:bg-red-600 rounded text-white text-[8px] font-bold flex items-center gap-0.5 cursor-pointer transition-colors"
+                        title="Unlock this Row back into editable grid"
+                      >
+                        <Unlock className="w-2.5 h-2.5" />
+                        <span>Unlock</span>
+                      </button>
+                    </div>
+
+                    {/* Render Locked Photo Row as full row */}
+                    {isPhotoRow ? (
+                      <div
+                        className="grid gap-1.5 w-full pt-0.5"
+                        style={{
+                          gridTemplateColumns: `repeat(${item.cols || item.photos?.length || 6}, minmax(0, 1fr))`
+                        }}
+                      >
+                        {item.photos?.map((photo, pIdx) => (
+                          <div
+                            key={pIdx}
+                            className="bg-slate-100 rounded-xs overflow-hidden shadow-2xs"
+                            style={{
+                              border: '1px solid #808080',
+                              aspectRatio: item.aspectRatio || '35 / 45'
+                            }}
+                          >
+                            <img
+                              src={photo.image}
+                              alt={photo.code || 'photo'}
+                              className="w-full h-full object-cover pointer-events-none"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : isIdCard ? (
+                      <div className="flex items-center w-full aspect-[171.2/54] pt-0.5">
+                        <div className="flex-1 h-full overflow-hidden">
+                          <img src={item.front || item.image} alt="Front" className="w-full h-full object-fill pointer-events-none" />
+                        </div>
+                        {item.back && (
+                          <>
+                            <div className="w-[1.5px] h-full bg-slate-900 opacity-70" />
+                            <div className="flex-1 h-full overflow-hidden">
+                              <img src={item.back} alt="Back" className="w-full h-full object-fill pointer-events-none" />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-2 text-xs font-semibold text-slate-700">Locked Block</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Photos Grid Rows (Strictly Row-Level Selection) */}
           {rows.length > 0 ? (
             <div className="flex flex-col gap-2 w-full">
               {rows.map((row) => {
@@ -123,37 +260,66 @@ export default function PrintPreview({
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedRow(isSelected ? null : row.rowIndex);
+                      setSelectedLockedId(null);
                     }}
-                    className={`relative p-1 rounded-lg border-2 transition-all cursor-pointer ${
+                    className={`selectable-row-container relative p-1 rounded-lg border-2 transition-all cursor-pointer ${
                       isSelected
                         ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-400/40 shadow-xs'
                         : 'border-transparent hover:border-blue-300/60 hover:bg-slate-50/60'
                     }`}
                   >
-                    {/* Row selection tag and action */}
+                    {/* Row selection tag and action banner with Lock 🔒 and Delete ❌ */}
                     {isSelected && (
-                      <div className="absolute -top-3 left-2 bg-blue-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-xs flex items-center gap-1.5 z-20 no-print">
-                        <span>Row {row.rowIndex + 1}</span>
-                        <button
-                          onClick={(e) => handleDeleteSelectedRow(e, row.rowIndex)}
-                          className="hover:text-red-200"
-                          title="Delete this row"
-                        >
-                          ✕
-                        </button>
+                      <div
+                        data-html2canvas-ignore="true"
+                        className="absolute -top-3.5 left-2 bg-blue-600 text-white text-[9.5px] font-bold px-2 py-0.5 rounded-md shadow-md flex items-center gap-2 z-20 no-print"
+                      >
+                        <span>Row {row.rowIndex + 1} ({row.photos.length} Photos)</span>
+                        <div className="flex items-center gap-1 border-l border-blue-400/80 pl-1.5">
+                          {/* 🔒 Lock Entire Row Button */}
+                          <button
+                            type="button"
+                            onClick={(e) => handleLockSelectedRow(e, row)}
+                            className="p-0.5 hover:text-amber-300 transition-colors flex items-center gap-0.5"
+                            title="Lock Entire Row to A4 Sheet (persists in ID Card Studio)"
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            <span className="text-[8.5px]">Lock</span>
+                          </button>
+                          {/* ❌ Delete Entire Row Button */}
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteSelectedRow(e, row.rowIndex)}
+                            className="p-0.5 hover:text-red-300 transition-colors flex items-center gap-0.5 ml-1"
+                            title="Delete this entire row"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                            <span className="text-[8.5px]">Delete</span>
+                          </button>
+                        </div>
                       </div>
                     )}
 
-                    {/* 6 Columns Grid for this Row */}
-                    <div className="grid grid-cols-6 gap-1.5 w-full">
+                    {/* Adaptive Columns Grid for this Row (Clicking any photo selects entire row) */}
+                    <div
+                      className="grid gap-1.5 w-full"
+                      style={{
+                        gridTemplateColumns: `repeat(${COLS}, minmax(0, 1fr))`
+                      }}
+                    >
                       {row.photos.map((photo, pIdx) => (
                         <div
                           key={`${row.rowIndex}-${pIdx}`}
-                          className={`group relative aspect-[3.5/4.5] bg-slate-100 rounded-xs overflow-hidden shadow-2xs transition-all ${
-                            isSelected ? 'ring-2 ring-blue-500 ring-offset-1' : ''
+                          className={`group relative bg-slate-100 rounded-xs overflow-hidden shadow-2xs transition-all ${
+                            isSelected
+                              ? 'ring-1 ring-blue-500'
+                              : 'hover:ring-1 hover:ring-blue-300'
                           }`}
-                          style={{ border: '1px solid #808080' }}
-                          title={`${photo.code} (Row ${row.rowIndex + 1}, Col ${pIdx + 1})`}
+                          style={{
+                            border: '1px solid #808080',
+                            aspectRatio: `${selectedSize?.widthMm || 35} / ${selectedSize?.heightMm || 45}`
+                          }}
+                          title={`Row ${row.rowIndex + 1} Photo (${photo.code}) - Click to select row`}
                         >
                           <img
                             src={photo.image}
@@ -166,6 +332,11 @@ export default function PrintPreview({
                   </div>
                 );
               })}
+            </div>
+          ) : lockedPrintRows && lockedPrintRows.length > 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-3 text-center no-print border border-dashed border-slate-200 rounded-lg">
+              <p className="text-[11px] font-semibold text-slate-500">Workspace ready below locked rows</p>
+              <p className="text-[10px] text-slate-400 mt-0.5">Click + Add to Print Preview to stack more photos here.</p>
             </div>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-6 text-center no-print">

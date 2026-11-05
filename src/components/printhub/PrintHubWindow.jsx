@@ -20,14 +20,41 @@ export default function PrintHubWindow() {
   const [lockedMargins, setLockedMargins] = useState(true);
   const [directScale, setDirectScale] = useState(100);
   const [twoSided, setTwoSided] = useState('Off');
-  const [zoom, setZoom] = useState(100);
+  const [zoom, setZoom] = useState(() => {
+    try {
+      const saved = localStorage.getItem('printHubZoom');
+      return saved ? Number(saved) : 100;
+    } catch (e) {
+      return 100;
+    }
+  });
+
+  const handleZoomChange = (newZoom) => {
+    const clamped = Math.max(50, Math.min(200, newZoom));
+    setZoom(clamped);
+    try {
+      localStorage.setItem('printHubZoom', String(clamped));
+    } catch (e) {}
+  };
+
+  const applyPrintDataDefaults = (data) => {
+    if (!data) return;
+    setPrintData(data);
+    if (data.type === 'doc' || data.type === 'pdf') {
+      setPaperType('Plain Paper');
+      setQuality('Standard');
+    } else if (data.type === 'photo' || data.type === 'idcard') {
+      setPaperType('Premium Glossy');
+      setQuality('High Quality');
+    }
+  };
 
   // Load print data & system printers on mount
   useEffect(() => {
     // 1. Initial IPC data fetch
     if (window.ipcRenderer?.invoke) {
       window.ipcRenderer.invoke('get-print-data').then((data) => {
-        if (data) setPrintData(data);
+        applyPrintDataDefaults(data);
       }).catch((err) => console.warn('get-print-data error:', err));
 
       window.ipcRenderer.invoke('get-system-printers').then((list) => {
@@ -48,7 +75,7 @@ export default function PrintHubWindow() {
 
     // 2. Event listener for dynamic data updates
     const handleInitData = (data) => {
-      if (data) setPrintData(data);
+      applyPrintDataDefaults(data);
     };
 
     if (window.ipcRenderer?.on) {
@@ -68,12 +95,7 @@ export default function PrintHubWindow() {
   }, [selectedPrinter]);
 
   // Handle direct print - opens native vendor preferences dialog & executes print
-  const handleDirectPrint = async () => {
-    try {
-      await handleOpenPreferences();
-    } catch (e) {
-      console.warn('Preferences launch notice:', e);
-    }
+  const handleDirectPrint = () => {
     if (window.ipcRenderer?.send) {
       window.ipcRenderer.send('execute-direct-print', {
         printerName: selectedPrinter,
@@ -83,6 +105,8 @@ export default function PrintHubWindow() {
         quality,
         colorMode,
         directScale,
+        promptPreferences: true,
+        useNativeDialog: true,
         snapshot: snapshot || printData?.snapshot
       });
     }
@@ -157,15 +181,20 @@ export default function PrintHubWindow() {
           }
         }
       `}</style>
-      {/* LEFT PANEL: PRINT CONTROLS & HARDWARE SETTINGS */}
+      {/* LEFT PANEL: COMPACT PRINT CONTROLS & HARDWARE SETTINGS (Zero Scrollbar) */}
       <div 
-        className="w-[310px] shrink-0 bg-[#f8fafc] border-r border-slate-200 flex flex-col justify-between p-4 overflow-y-auto no-print"
-        style={{ maxHeight: '80vh', overflowY: 'auto' }}
+        className="w-[390px] shrink-0 bg-[#f8fafc] border-r border-slate-200 flex flex-col justify-between p-3.5 no-print select-none h-full overflow-hidden"
       >
-        <div className="space-y-3.5">
-          {/* Printer Selection */}
+        <div className="space-y-2.5">
+          {/* Printer Selection Row */}
           <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Printer</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-bold text-slate-700">Printer</label>
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-bold">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
+                <span>Ready</span>
+              </div>
+            </div>
             <div className="relative">
               <select
                 value={selectedPrinter}
@@ -189,189 +218,192 @@ export default function PrintHubWindow() {
               </select>
               <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
-            {/* Status indicator */}
-            <div className="flex items-center gap-1.5 mt-1.5 text-xs text-emerald-700 font-bold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
-              <span>Ready</span>
-            </div>
           </div>
 
-          {/* Copies */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Copies</label>
-            <div className="flex items-center w-24 border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
-              <input
-                type="number"
-                min="1"
-                max="99"
-                value={copies}
-                onChange={(e) => setCopies(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="w-14 px-2 py-1 text-xs font-bold text-slate-800 text-center focus:outline-none"
-              />
-              <div className="flex flex-col border-l border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setCopies((c) => Math.min(99, c + 1))}
-                  className="px-1.5 py-0.5 hover:bg-slate-100 text-[10px] text-slate-600 border-b border-slate-200 cursor-pointer"
+          {/* Row 1: Copies (Left) & Paper Size (Right) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            {/* Copies */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">Copies</label>
+              <div className="flex items-center h-[30px] border border-slate-300 rounded-lg bg-white overflow-hidden shadow-2xs">
+                <input
+                  type="number"
+                  min="1"
+                  max="99"
+                  value={copies}
+                  onChange={(e) => setCopies(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className="w-full px-2 py-0.5 text-xs font-bold text-slate-800 text-center focus:outline-none"
+                />
+                <div className="flex flex-col border-l border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setCopies((c) => Math.min(99, c + 1))}
+                    className="px-1.5 py-0 hover:bg-slate-100 text-[9px] text-slate-600 border-b border-slate-200 cursor-pointer leading-none h-[15px] flex items-center justify-center"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCopies((c) => Math.max(1, c - 1))}
+                    className="px-1.5 py-0 hover:bg-slate-100 text-[9px] text-slate-600 cursor-pointer leading-none h-[15px] flex items-center justify-center"
+                  >
+                    ▼
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Paper Size */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">Paper Size</label>
+              <div className="relative">
+                <select
+                  value={paperSize}
+                  onChange={(e) => setPaperSize(e.target.value)}
+                  className="w-full h-[30px] bg-white border border-slate-300 rounded-lg px-2 text-xs font-semibold text-slate-800 appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
                 >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCopies((c) => Math.max(1, c - 1))}
-                  className="px-1.5 py-0.5 hover:bg-slate-100 text-[10px] text-slate-600 cursor-pointer"
-                >
-                  ▼
-                </button>
+                  <option value="A4 (Standard)">A4 (Standard)</option>
+                  <option value="Letter">Letter</option>
+                  <option value="4x6 (Photo)">4x6 (Photo)</option>
+                  <option value="Legal">Legal</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
           </div>
 
-          {/* Paper Size */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Paper Size</label>
-            <div className="relative">
-              <select
-                value={paperSize}
-                onChange={(e) => setPaperSize(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 appearance-none pr-8 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
-              >
-                <option value="A4 (Standard)">A4 (Standard)</option>
-                <option value="Letter">Letter</option>
-                <option value="4x6 (Photo)">4x6 (Photo)</option>
-                <option value="Legal">Legal</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Row 2: Paper Type (Left) & Quality (Right) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            {/* Paper Type */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">Paper Type</label>
+              <div className="relative">
+                <select
+                  value={paperType}
+                  onChange={(e) => setPaperType(e.target.value)}
+                  className="w-full h-[30px] bg-white border border-slate-300 rounded-lg px-2 text-xs font-semibold text-slate-800 appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
+                >
+                  <option value="Premium Glossy">Premium Glossy</option>
+                  <option value="Plain Paper">Plain Paper</option>
+                  <option value="Photo Paper Glossy">Photo Paper Glossy</option>
+                  <option value="Matte">Matte</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Quality */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">Quality</label>
+              <div className="relative">
+                <select
+                  value={quality}
+                  onChange={(e) => setQuality(e.target.value)}
+                  className="w-full h-[30px] bg-white border border-slate-300 rounded-lg px-2 text-xs font-semibold text-slate-800 appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
+                >
+                  <option value="High Quality">High Quality</option>
+                  <option value="Standard">Standard</option>
+                  <option value="Draft">Draft</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
           </div>
 
-          {/* Paper Type (UI fallback for physical glossy selection) */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Paper Type</label>
-            <div className="relative">
-              <select
-                value={paperType}
-                onChange={(e) => setPaperType(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 appearance-none pr-8 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
-              >
-                <option value="Premium Glossy">Premium Glossy</option>
-                <option value="Plain Paper">Plain Paper</option>
-                <option value="Photo Paper Glossy">Photo Paper Glossy</option>
-                <option value="Matte">Matte</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Row 3: Color Mode (Left) & 2-Sided Printing (Right) */}
+          <div className="grid grid-cols-2 gap-2.5 items-center">
+            {/* Color Mode */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">Color Mode</label>
+              <div className="flex items-center gap-3 h-[30px] px-2 bg-white border border-slate-300 rounded-lg shadow-2xs text-xs font-medium text-slate-700">
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="colorMode"
+                    value="color"
+                    checked={colorMode === 'color'}
+                    onChange={() => setColorMode('color')}
+                    className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Color</span>
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="colorMode"
+                    value="grayscale"
+                    checked={colorMode === 'grayscale'}
+                    onChange={() => setColorMode('grayscale')}
+                    className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>B&W</span>
+                </label>
+              </div>
+            </div>
+
+            {/* 2-Sided Printing */}
+            <div>
+              <label className="block text-[11.5px] font-bold text-slate-700 mb-1">2-Sided</label>
+              <div className="relative">
+                <select
+                  value={twoSided}
+                  onChange={(e) => setTwoSided(e.target.value)}
+                  className="w-full h-[30px] bg-white border border-slate-300 rounded-lg px-2 text-xs font-semibold text-slate-800 appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
+                >
+                  <option value="Off">Off</option>
+                  <option value="Long-Edge">Long Edge</option>
+                  <option value="Short-Edge">Short Edge</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
           </div>
 
-          {/* Quality */}
+          {/* Row 4: Margins (10px Borders) */}
           <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Quality</label>
-            <div className="relative">
-              <select
-                value={quality}
-                onChange={(e) => setQuality(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 appearance-none pr-8 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
-              >
-                <option value="High Quality">High Quality</option>
-                <option value="Standard">Standard</option>
-                <option value="Draft">Draft</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Color Mode */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1.5">Color Mode</label>
-            <div className="flex items-center gap-5 text-xs font-medium text-slate-700">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="colorMode"
-                  value="color"
-                  checked={colorMode === 'color'}
-                  onChange={() => setColorMode('color')}
-                  className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
-                />
-                <span>Color</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="colorMode"
-                  value="grayscale"
-                  checked={colorMode === 'grayscale'}
-                  onChange={() => setColorMode('grayscale')}
-                  className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
-                />
-                <span>B&W</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Margins Checkbox with Lock */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Margins (10px Top/Sides)</label>
-            <div className="flex items-start justify-between bg-white border border-slate-200/80 rounded-lg p-2 shadow-2xs">
-              <label className="flex items-start gap-2 cursor-pointer select-none">
+            <div className="flex items-center justify-between bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 shadow-2xs">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={lockedMargins}
                   onChange={(e) => setLockedMargins(e.target.checked)}
-                  className="mt-0.5 w-3.5 h-3.5 text-blue-600 rounded focus:ring-blue-500"
+                  className="w-3.5 h-3.5 text-blue-600 rounded focus:ring-blue-500"
                 />
-                <div className="text-[11px] leading-tight text-slate-600">
-                  <span className="font-semibold block text-slate-800">Default 10px Borders</span>
-                  <span>Locked is for safety.</span>
-                </div>
+                <span className="text-xs font-bold text-slate-700">Default 10px Margins</span>
               </label>
-              <Lock className="w-3.5 h-3.5 text-slate-500 mt-0.5" />
+              <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                <Lock className="w-3 h-3 text-slate-400" />
+                <span>Locked for safety</span>
+              </div>
             </div>
           </div>
 
-          {/* Direct Scale */}
+          {/* Row 5: Direct Scale */}
           <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">Direct Scale</label>
-            <div className="flex items-center gap-2.5">
-              <input
-                type="range"
-                min="50"
-                max="150"
-                value={directScale}
-                onChange={(e) => setDirectScale(parseInt(e.target.value, 10))}
-                className="flex-1 accent-blue-600 h-1.5 bg-slate-200 rounded-lg cursor-pointer"
-              />
-              <span className="w-12 text-center text-xs font-bold text-slate-800 bg-white border border-slate-300 py-0.5 rounded shadow-2xs">
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11.5px] font-bold text-slate-700">Direct Scale</label>
+              <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.2 rounded">
                 {directScale}%
               </span>
             </div>
-          </div>
-
-          {/* 2-Sided Printing */}
-          <div>
-            <label className="block text-[13px] font-bold text-slate-700 mb-1">2-Sided Printing</label>
-            <div className="relative">
-              <select
-                value={twoSided}
-                onChange={(e) => setTwoSided(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 appearance-none pr-8 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
-              >
-                <option value="Off">Off</option>
-                <option value="Long-Edge">Flip on Long Edge</option>
-                <option value="Short-Edge">Flip on Short Edge</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+            <input
+              type="range"
+              min="50"
+              max="150"
+              value={directScale}
+              onChange={(e) => setDirectScale(parseInt(e.target.value, 10))}
+              className="w-full accent-blue-600 h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+            />
           </div>
         </div>
 
         {/* BOTTOM ACTION BUTTONS */}
-        <div className="pt-3 border-t border-slate-200 mt-3 space-y-2">
+        <div className="pt-2.5 border-t border-slate-200 space-y-2 mt-2">
           {/* Primary Blue Direct Print Button */}
           <button
             type="button"
             onClick={handleDirectPrint}
-            className="w-full py-2.5 bg-[#0066cc] hover:bg-[#0052a3] text-white font-bold text-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+            className="w-full py-2.5 bg-[#0066cc] hover:bg-[#0052a3] text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer active:scale-[0.99]"
             title="Open printer preferences and send print job"
           >
             <Printer className="w-4 h-4" />
@@ -538,7 +570,7 @@ export default function PrintHubWindow() {
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-white/95 backdrop-blur-xs border border-slate-300 rounded-lg shadow-md px-2 py-1 flex items-center gap-3 no-print">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(50, z - 10))}
+            onClick={() => handleZoomChange(zoom - 10)}
             className="w-5 h-5 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded cursor-pointer"
             title="Zoom Out"
           >
@@ -549,7 +581,7 @@ export default function PrintHubWindow() {
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(200, z + 10))}
+            onClick={() => handleZoomChange(zoom + 10)}
             className="w-5 h-5 flex items-center justify-center text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded cursor-pointer"
             title="Zoom In"
           >

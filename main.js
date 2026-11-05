@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -8,9 +8,8 @@ const cloudTracker = require('./cloudTracker');
 const supabaseLicensing = require('./supabaseLicensing');
 const { autoUpdater } = require('electron-updater');
 
-// Disable GPU disk cache and sandbox to prevent Windows cache lock issues
+// Disable GPU disk cache to prevent Windows cache lock issues
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
-app.commandLine.appendSwitch('no-sandbox');
 
 let mainWindow;
 let printWindow = null;
@@ -244,6 +243,54 @@ ipcMain.on('window-close', () => {
   if (mainWindow) mainWindow.close();
 });
 
+// Persistent Bounds Helpers for Print Hub Sub-Window
+function getPrintBoundsFile() {
+  return path.join(app.getPath('userData'), 'print-window-bounds.json');
+}
+
+function loadPrintWindowBounds() {
+  try {
+    const file = getPrintBoundsFile();
+    if (fs.existsSync(file)) {
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (data && typeof data.width === 'number' && typeof data.height === 'number') {
+        const width = Math.max(920, Math.min(1350, Math.round(data.width)));
+        const height = Math.max(620, Math.min(880, Math.round(data.height)));
+        let x = typeof data.x === 'number' ? Math.round(data.x) : undefined;
+        let y = typeof data.y === 'number' ? Math.round(data.y) : undefined;
+
+        if (x !== undefined && y !== undefined && screen) {
+          const display = screen.getDisplayMatching({ x, y, width, height });
+          if (!display || !display.workArea) {
+            x = undefined;
+            y = undefined;
+          } else {
+            if (x < display.workArea.x - width + 100 || x > display.workArea.x + display.workArea.width - 100 ||
+                y < display.workArea.y || y > display.workArea.y + display.workArea.height - 80) {
+              x = undefined;
+              y = undefined;
+            }
+          }
+        }
+        return { x, y, width, height };
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to read print window bounds:', err);
+  }
+  return { width: 1020, height: 670 };
+}
+
+function savePrintWindowBounds(bounds) {
+  try {
+    if (bounds) {
+      fs.writeFileSync(getPrintBoundsFile(), JSON.stringify(bounds, null, 2), 'utf8');
+    }
+  } catch (err) {
+    console.warn('Failed to save print window bounds:', err);
+  }
+}
+
 // Print Hub Sub-Window & Direct/Advanced Print IPC Handlers
 ipcMain.on('open-print-window', async (event, printData) => {
   latestPrintData = printData;
@@ -253,9 +300,17 @@ ipcMain.on('open-print-window', async (event, printData) => {
     return;
   }
 
+  const savedBounds = loadPrintWindowBounds();
+
   printWindow = new BrowserWindow({
-    width: 980,
-    height: 680,
+    x: savedBounds.x,
+    y: savedBounds.y,
+    width: savedBounds.width || 1020,
+    height: savedBounds.height || 670,
+    minWidth: 920,
+    minHeight: 620,
+    maxWidth: 1350,
+    maxHeight: 880,
     parent: mainWindow,
     modal: false,
     resizable: true,
@@ -267,6 +322,30 @@ ipcMain.on('open-print-window', async (event, printData) => {
       contextIsolation: false,
       preload: path.join(__dirname, 'preload.js')
     }
+  });
+
+  let boundsTimer = null;
+  const trackBounds = () => {
+    if (!printWindow || printWindow.isDestroyed()) return;
+    clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => {
+      try {
+        if (printWindow && !printWindow.isDestroyed() && !printWindow.isMaximized() && !printWindow.isMinimized()) {
+          savePrintWindowBounds(printWindow.getBounds());
+        }
+      } catch (e) {}
+    }, 250);
+  };
+
+  printWindow.on('resize', trackBounds);
+  printWindow.on('move', trackBounds);
+
+  printWindow.on('close', () => {
+    try {
+      if (printWindow && !printWindow.isDestroyed() && !printWindow.isMaximized() && !printWindow.isMinimized()) {
+        savePrintWindowBounds(printWindow.getBounds());
+      }
+    } catch (e) {}
   });
 
   const isViteDev = await checkServerRunning(5173);
@@ -322,7 +401,7 @@ function sendNativePrintRequest(payload) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(postData)
       },
-      timeout: 60000
+      timeout: 300000 // Allow up to 5 min for user to view/modify preferences
     }, (res) => {
       let body = '';
       res.on('data', chunk => { body += chunk; });
@@ -355,38 +434,28 @@ ipcMain.handle('open-printer-preferences', async (event, data = {}) => {
       if (err) console.warn('[PrintUIEntry notice]:', err.message);
     });
   }
-
-  const payload = { printer_name: targetPrinter };
-  const postData = JSON.stringify(payload);
-  return new Promise((resolve) => {
-    const req = http.request({
-      hostname: '127.0.0.1',
-      port: 5005,
-      path: '/api/printer-preferences',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(postData)
-      },
-      timeout: 300000 // Allow up to 5 min for user to view/modify preferences
-    }, (res) => {
-      let body = '';
-      res.on('data', chunk => { body += chunk; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(body)); }
-        catch (e) { resolve({ success: res.statusCode === 200 }); }
-      });
-    });
-    req.on('error', err => {
-      console.warn('[main] open-printer-preferences error:', err);
-      resolve({ success: true, message: 'Preferences launched via Windows Shell' });
-    });
-    req.write(postData);
-    req.end();
-  });
+  return { success: true };
 });
 
 ipcMain.on('execute-direct-print', async (event, data = {}) => {
+  if (data.useNativeDialog && printWindow && !printWindow.isDestroyed()) {
+    printWindow.webContents.print({
+      silent: false,
+      printBackground: true,
+      color: data.colorMode !== 'grayscale',
+      copies: parseInt(data.copies, 10) || 1,
+      deviceName: data.printerName || '',
+      pageSize: 'A4',
+      margins: { marginType: 'printableArea' }
+    }, (success) => {
+      if (printWindow && !printWindow.isDestroyed()) {
+        printWindow.close();
+        printWindow = null;
+      }
+    });
+    return;
+  }
+
   let base64Image = data.snapshot || data.base64_image || data.image || latestPrintData?.snapshot;
 
   // Fallback: capture page snapshot if snapshot is not directly passed
@@ -402,8 +471,9 @@ ipcMain.on('execute-direct-print', async (event, data = {}) => {
   const printPayload = {
     base64_image: base64Image,
     printer_name: data.printerName || latestPrintData?.activePrinter || null,
-    paper_type: data.paperType || 'Glossy',
-    quality: data.quality || 'High',
+    paper_size: data.paperSize || 'A4 (Standard)',
+    paper_type: data.paperType || 'Premium Glossy',
+    quality: data.quality || 'High Quality',
     copies: parseInt(data.copies, 10) || 1,
     color_mode: data.colorMode || 'color',
     directScale: data.directScale || 100
@@ -413,9 +483,25 @@ ipcMain.on('execute-direct-print', async (event, data = {}) => {
     const res = await sendNativePrintRequest(printPayload);
     console.log('[Native Print Spooler Result]:', res);
   } catch (err) {
-    console.error('[Native Print Spooler Error]:', err);
+    console.warn('[Native Print Spooler Error, falling back to Electron System Print]:', err);
+    if (printWindow && !printWindow.isDestroyed()) {
+      printWindow.webContents.print({
+        silent: false,
+        printBackground: true,
+        color: data.colorMode !== 'grayscale',
+        copies: parseInt(data.copies, 10) || 1,
+        deviceName: data.printerName || '',
+        pageSize: 'A4',
+        margins: { marginType: 'printableArea' }
+      }, () => {
+        if (printWindow && !printWindow.isDestroyed()) {
+          printWindow.close();
+          printWindow = null;
+        }
+      });
+      return;
+    }
   } finally {
-    // Close the Print Sub-window immediately as soon as the POST request is successfully sent
     if (printWindow && !printWindow.isDestroyed()) {
       printWindow.close();
       printWindow = null;

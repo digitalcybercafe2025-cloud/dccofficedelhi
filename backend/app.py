@@ -632,10 +632,11 @@ def generate_sheet():
         sheet = Image.new("RGB", (SHEET_W, SHEET_H), (255, 255, 255))
         draw = ImageDraw.Draw(sheet)
 
-        # Standard Indian Passport 3.5cm x 4.5cm proportions for 6 columns
-        COLS = 6
-        ROWS = 6
-        max_slots = COLS * ROWS
+        # Adaptive columns and dimensions based on selected size
+        COLS = max(1, min(12, int(data.get('cols', 6))))
+        photo_w_mm = float(data.get('widthMm', 35))
+        photo_h_mm = float(data.get('heightMm', 45))
+        ratio = photo_h_mm / max(0.1, photo_w_mm)
 
         # Dynamic margins passed from frontend (scaled for 300 DPI)
         raw_margin_x = float(data.get('marginX', 16)) # e.g. 16px in preview
@@ -645,12 +646,15 @@ def generate_sheet():
         margin_x = max(int(raw_margin_x * scale_factor * 0.45), 50)
         margin_y = max(int(raw_margin_y * scale_factor * 0.45), 80)
 
-        # Calculate photo size and spacing to fit exactly 6 columns
+        # Calculate photo size and spacing to fit exactly COLS columns
         available_w = SHEET_W - (2 * margin_x)
         gap_x = 24
         PHOTO_W = int((available_w - ((COLS - 1) * gap_x)) / COLS)
-        PHOTO_H = int(PHOTO_W * (4.5 / 3.5)) # Maintain 3.5 x 4.5 passport aspect ratio
+        PHOTO_H = int(PHOTO_W * ratio)
         gap_y = 35
+
+        ROWS = max(4, int((SHEET_H - (2 * margin_y)) / (PHOTO_H + gap_y)))
+        max_slots = COLS * ROWS
 
         current_idx = 0
 
@@ -772,8 +776,9 @@ def generate_sheet():
         return jsonify({"error": str(e)}), 500
 
 @app.route('/api/export-single-photo', methods=['POST'])
+@app.route('/api/process-photo', methods=['POST'])
 def export_single_photo():
-    """Export single active passport photo with custom dimension, format, and DPI"""
+    """Export single active passport photo with custom dimension, format, and DPI with strict targeted KB binary search"""
     try:
         data = request.json or {}
         img_b64 = data.get('image')
@@ -802,15 +807,55 @@ def export_single_photo():
                 p_draw = ImageDraw.Draw(resized)
                 p_draw.rectangle([0, 0, target_w - 1, target_h - 1], outline=(128, 128, 128), width=1)
             
-            buffered = io.BytesIO()
-            quality = 95
-            resized.save(buffered, format="JPEG", quality=quality, dpi=(dpi, dpi))
-
             if target_bytes:
-                while buffered.tell() > target_bytes and quality > 15:
-                    quality -= 5
-                    buffered = io.BytesIO()
-                    resized.save(buffered, format="JPEG", quality=quality, dpi=(dpi, dpi))
+                # Strict binary search across JPEG quality range (10 to 95) targeting target_bytes +/- 2KB
+                low = 10
+                high = 95
+                best_buf = None
+                best_diff = float('inf')
+
+                for _ in range(8):
+                    mid_q = (low + high) // 2
+                    buf = io.BytesIO()
+                    resized.save(buf, format="JPEG", quality=mid_q, dpi=(dpi, dpi), subsampling=0)
+                    sz = buf.tell()
+                    diff = abs(sz - target_bytes)
+                    if diff < best_diff:
+                        best_diff = diff
+                        best_buf = buf
+
+                    # Within strict +/- 2KB tolerance
+                    if diff <= 2 * 1024:
+                        best_buf = buf
+                        break
+
+                    if sz > target_bytes:
+                        high = mid_q - 1
+                    else:
+                        low = mid_q + 1
+
+                raw_bytes = best_buf.getvalue() if best_buf else None
+                if not raw_bytes:
+                    buf = io.BytesIO()
+                    resized.save(buf, format="JPEG", quality=85, dpi=(dpi, dpi))
+                    raw_bytes = buf.getvalue()
+
+                # If natural compression at high quality is still below target_bytes - 2KB,
+                # safely append standard JPEG comment padding to satisfy strict online portal checks (+/- 2KB)
+                while len(raw_bytes) < (target_bytes - 2048):
+                    needed = target_bytes - len(raw_bytes)
+                    payload_len = max(1, min(needed - 4, 65530))
+                    padding_payload = b' ' * payload_len
+                    com_marker = b'\xFF\xFE' + (len(padding_payload) + 2).to_bytes(2, 'big') + padding_payload
+                    if raw_bytes.endswith(b'\xFF\xD9'):
+                        raw_bytes = raw_bytes[:-2] + com_marker + b'\xFF\xD9'
+                    else:
+                        raw_bytes = raw_bytes + com_marker
+
+                buffered = io.BytesIO(raw_bytes)
+            else:
+                buffered = io.BytesIO()
+                resized.save(buffered, format="JPEG", quality=95, dpi=(dpi, dpi))
 
             mime = "image/jpeg"
             ext = "jpeg" if img_format == 'JPEG' else "jpg"
@@ -930,9 +975,11 @@ def convert_pdf():
         pix = page.get_pixmap(dpi=dpi, annots=True)
         png_bytes = pix.tobytes("png")
         b64_img = base64.b64encode(png_bytes).decode('utf-8')
-        # Render up to 2 pages (for multi-page ID cards like Ayushman PM-JAY)
+        # Render pages (support allPages parameter for multi-page documents)
+        all_pages = data.get('allPages', False)
+        max_render = len(doc) if all_pages else min(2, len(doc))
         pages_b64 = []
-        for i in range(min(2, len(doc))):
+        for i in range(max_render):
             p = doc.load_page(i)
             pix_p = p.get_pixmap(dpi=dpi, annots=True)
             b64 = base64.b64encode(pix_p.tobytes("png")).decode('utf-8')
@@ -1718,8 +1765,9 @@ def auto_crop_idcard():
                     target_w = 1012
                     target_h = int(round(target_w * (h / float(w))))
                     cropped = cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
-                enhanced_pil = enhance_card_text(cropped)
-                return encode_pil_to_base64(enhanced_pil, format="PNG")
+                # Preserve 100% natural, vibrant card colors without artificial darkening or CLAHE wash-out
+                cropped_rgba = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGBA)
+                return encode_pil_to_base64(Image.fromarray(cropped_rgba), format="PNG")
 
             front_b64 = extract_b64(front_coords)
             back_b64 = extract_b64(back_coords)
@@ -2013,7 +2061,7 @@ def detect_document_corners(np_bgr):
     if found_pts is None and len(contours) > 0 and cv2.contourArea(contours[0]) >= min_area:
         rect = cv2.minAreaRect(contours[0])
         box = cv2.boxPoints(rect)
-        found_pts = np.int0(box)
+        found_pts = np.int32(box)
 
     if found_pts is not None:
         pts = found_pts.astype(np.float32)
@@ -2036,6 +2084,157 @@ def detect_document_corners(np_bgr):
             })
         return res_pts
     return None
+
+def auto_deskew_card_image(np_bgr):
+    """
+    Auto-detect 4 corners of tilted/skewed ID card (from WhatsApp, mobile camera photo),
+    rectify perspective distortion, and fit to standard CR80 (1012 x 638 px) horizontal frame.
+    """
+    h_orig, w_orig = np_bgr.shape[:2]
+    
+    scale = 1000.0 / max(h_orig, w_orig) if max(h_orig, w_orig) > 1000 else 1.0
+    small_w = int(w_orig * scale)
+    small_h = int(h_orig * scale)
+    small = cv2.resize(np_bgr, (small_w, small_h), interpolation=cv2.INTER_AREA) if scale != 1.0 else np_bgr.copy()
+    
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    
+    found_pts_small = None
+    min_area = (small_w * small_h) * 0.08
+    
+    # 1. Multi-threshold Canny edge detection
+    for canny_thresh in [(30, 130), (50, 180), (20, 90)]:
+        edges = cv2.Canny(blurred, canny_thresh[0], canny_thresh[1])
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        dilated = cv2.dilate(edges, kernel, iterations=2)
+        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
+        
+        for cnt in contours[:6]:
+            area = cv2.contourArea(cnt)
+            if area < min_area:
+                continue
+            peri = cv2.arcLength(cnt, True)
+            for eps_mult in [0.02, 0.025, 0.035, 0.045]:
+                approx = cv2.approxPolyDP(cnt, eps_mult * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    found_pts_small = approx.reshape(4, 2)
+                    break
+            if found_pts_small is not None:
+                break
+        if found_pts_small is not None:
+            break
+            
+    # 2. Otsu threshold fallback
+    if found_pts_small is None:
+        _, thresh = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+        closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
+        for cnt in contours[:5]:
+            area = cv2.contourArea(cnt)
+            if area >= min_area:
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    found_pts_small = approx.reshape(4, 2)
+                    break
+    
+    # 3. Rotated bounding box fallback on largest contour
+    if found_pts_small is None:
+        edges = cv2.Canny(blurred, 30, 120)
+        dilated = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)), iterations=2)
+        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        valid = [c for c in contours if cv2.contourArea(c) >= min_area]
+        if valid:
+            largest = max(valid, key=cv2.contourArea)
+            rect = cv2.minAreaRect(largest)
+            box = cv2.boxPoints(rect)
+            found_pts_small = np.int32(box)
+
+    TARGET_W = 1012
+    TARGET_H = 638 # CR80 standard 85.6mm x 54mm
+
+    if found_pts_small is not None:
+        pts_orig = found_pts_small.astype(np.float32) / scale
+        
+        rect = np.zeros((4, 2), dtype=np.float32)
+        s = pts_orig.sum(axis=1)
+        rect[0] = pts_orig[np.argmin(s)] # Top-Left
+        rect[2] = pts_orig[np.argmax(s)] # Bottom-Right
+        diff = np.diff(pts_orig, axis=1)
+        rect[1] = pts_orig[np.argmin(diff)] # Top-Right
+        rect[3] = pts_orig[np.argmax(diff)] # Bottom-Left
+        
+        # Apply slight inward trim (0.75%) to strip outer background tablecloth/bedsheet/shadow slivers
+        center = rect.mean(axis=0)
+        rect = rect + 0.0075 * (center - rect)
+
+        w_top = np.linalg.norm(rect[1] - rect[0])
+        w_bot = np.linalg.norm(rect[2] - rect[3])
+        h_left = np.linalg.norm(rect[3] - rect[0])
+        h_right = np.linalg.norm(rect[2] - rect[1])
+        avg_w = (w_top + w_bot) / 2.0
+        avg_h = (h_left + h_right) / 2.0
+        
+        is_vertical = avg_h > avg_w * 1.05
+        
+        if is_vertical:
+            pts_dst = np.array([[0, 0], [TARGET_H, 0], [TARGET_H, TARGET_W], [0, TARGET_W]], dtype=np.float32)
+            M = cv2.getPerspectiveTransform(rect, pts_dst)
+            warped = cv2.warpPerspective(np_bgr, M, (TARGET_H, TARGET_W), flags=cv2.INTER_CUBIC)
+            warped = cv2.rotate(warped, cv2.ROTATE_90_CLOCKWISE)
+        else:
+            pts_dst = np.array([[0, 0], [TARGET_W, 0], [TARGET_W, TARGET_H], [0, TARGET_H]], dtype=np.float32)
+            M = cv2.getPerspectiveTransform(rect, pts_dst)
+            warped = cv2.warpPerspective(np_bgr, M, (TARGET_W, TARGET_H), flags=cv2.INTER_CUBIC)
+            
+        warped_rgb = cv2.cvtColor(warped, cv2.COLOR_BGR2RGB)
+        deskewed_pil = Image.fromarray(warped_rgb)
+        return deskewed_pil, True
+    else:
+        # Fallback if card is already cropped or minimal background
+        if h_orig > w_orig * 1.05:
+            np_bgr = cv2.rotate(np_bgr, cv2.ROTATE_90_CLOCKWISE)
+            h_orig, w_orig = np_bgr.shape[:2]
+        
+        resized = cv2.resize(np_bgr, (TARGET_W, TARGET_H), interpolation=cv2.INTER_CUBIC)
+        resized_rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        deskewed_pil = Image.fromarray(resized_rgb)
+        return deskewed_pil, False
+
+@app.route('/api/idcard/auto-deskew', methods=['POST'])
+def auto_deskew_endpoint():
+    """Auto-detect corners of skewed/tilted card, straighten (perspective warp), and fit to standard CR80 frame."""
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        img_b64 = data.get('image')
+        if not img_b64:
+            return jsonify({"error": "Image required"}), 400
+
+        pil_img = decode_base64_image(img_b64)
+        np_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGBA2BGR)
+        deskewed_img, detected = auto_deskew_card_image(np_img)
+        
+        if isinstance(deskewed_img, np.ndarray):
+            deskewed_pil = Image.fromarray(cv2.cvtColor(deskewed_img, cv2.COLOR_BGR2RGB))
+        else:
+            deskewed_pil = deskewed_img
+            
+        b64_res = encode_pil_to_base64(deskewed_pil, format="PNG")
+
+        return jsonify({
+            "success": True,
+            "dataUrl": b64_res,
+            "detected": detected,
+            "width": 1012,
+            "height": 638
+        })
+    except Exception as e:
+        print(f"Auto-deskew error: {e}")
+        return jsonify({"error": str(e), "success": False}), 500
 
 @app.route('/api/idcard/detect-corners', methods=['POST'])
 def detect_corners_endpoint():
@@ -2102,9 +2301,9 @@ def perspective_crop_idcard():
         scan_mode = data.get('scanMode', 'original')
         raw_target_aspect = data.get('targetAspect')
         try:
-            target_aspect = float(raw_target_aspect) if raw_target_aspect is not None else 1.414
+            target_aspect = float(raw_target_aspect) if raw_target_aspect is not None else 0
         except (ValueError, TypeError):
-            target_aspect = 1.414
+            target_aspect = 0
         is_percent = data.get('isPercent', True)
         rotation = float(data.get('rotation', 0) or 0)
 
@@ -2135,11 +2334,26 @@ def perspective_crop_idcard():
         left_h = np.linalg.norm(pts_src[3] - pts_src[0])
         right_h = np.linalg.norm(pts_src[2] - pts_src[1])
 
-        dst_w = int(max(top_w, bot_w, 1012))
+        natural_w = float(max(top_w, bot_w))
+        natural_h = float(max(left_h, right_h))
+        if natural_w < 10.0:
+            natural_w = 100.0
+        if natural_h < 10.0:
+            natural_h = 100.0
+
         if target_aspect > 0:
-            dst_h = int(dst_w * target_aspect)
+            dst_w = int(round(natural_w))
+            dst_h = int(round(natural_w * target_aspect))
         else:
-            dst_h = int(max(left_h, right_h, 638))
+            # Strictly preserve true natural proportion without artificial height stretching
+            dst_w = int(round(natural_w))
+            dst_h = int(round(natural_h))
+
+        # Ensure good resolution without altering the aspect ratio:
+        if dst_w < 800 and dst_w > 0:
+            scale_res = 800.0 / dst_w
+            dst_w = int(round(dst_w * scale_res))
+            dst_h = int(round(dst_h * scale_res))
 
         pts_dst = np.array([
             [0, 0],
@@ -2151,12 +2365,13 @@ def perspective_crop_idcard():
         M = cv2.getPerspectiveTransform(pts_src, pts_dst)
         warped = cv2.warpPerspective(np_img, M, (dst_w, dst_h), flags=cv2.INTER_CUBIC)
 
-        # Apply scanner effect if specified
+        # Apply scanner effect only if explicitly requested
         if scan_mode and scan_mode != 'original':
             warped = apply_scanner_effect(warped, scan_mode)
 
-        enhanced_pil = enhance_card_text(warped)
-        b64_res = encode_pil_to_base64(enhanced_pil, format="PNG")
+        final_rgb = cv2.cvtColor(warped, cv2.COLOR_BGR2RGB)
+        final_pil = Image.fromarray(final_rgb)
+        b64_res = encode_pil_to_base64(final_pil, format="PNG")
 
         return jsonify({
             "success": True,
@@ -2167,6 +2382,196 @@ def perspective_crop_idcard():
     except Exception as e:
         print(f"Perspective crop error: {e}")
         return jsonify({"error": f"Perspective crop failed: {str(e)}"}), 500
+
+def auto_crop_document_cv(np_bgr):
+    """
+    OpenCV document corner detection, perspective warp, and paper contrast normalization.
+    Pure OpenCV & NumPy - zero heavy ML models.
+    """
+    h_orig, w_orig = np_bgr.shape[:2]
+
+    # Resize for fast, robust contour detection
+    max_dim = 1000.0
+    scale = 1.0
+    if max(h_orig, w_orig) > max_dim:
+        scale = max(h_orig, w_orig) / max_dim
+        small_w = int(w_orig / scale)
+        small_h = int(h_orig / scale)
+        small_bgr = cv2.resize(np_bgr, (small_w, small_h), interpolation=cv2.INTER_AREA)
+    else:
+        small_bgr = np_bgr.copy()
+        small_w, small_h = w_orig, h_orig
+
+    gray = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    found_pts_small = None
+    min_area = (small_w * small_h) * 0.10
+
+    # 1. Multi-threshold Canny edge detection + morphological closing
+    for canny_thresh in [(30, 120), (50, 160), (20, 80)]:
+        edges = cv2.Canny(blurred, canny_thresh[0], canny_thresh[1])
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
+
+        for cnt in contours[:6]:
+            area = cv2.contourArea(cnt)
+            if area < min_area:
+                continue
+            peri = cv2.arcLength(cnt, True)
+            for eps_mult in [0.02, 0.025, 0.035, 0.045]:
+                approx = cv2.approxPolyDP(cnt, eps_mult * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    found_pts_small = approx.reshape(4, 2)
+                    break
+            if found_pts_small is not None:
+                break
+        if found_pts_small is not None:
+            break
+
+    # 2. Otsu threshold fallback
+    if found_pts_small is None:
+        _, thresh = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+        closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
+        for cnt in contours[:5]:
+            if cv2.contourArea(cnt) >= min_area:
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    found_pts_small = approx.reshape(4, 2)
+                    break
+
+    # 3. minAreaRect fallback
+    if found_pts_small is None:
+        edges = cv2.Canny(blurred, 30, 120)
+        dilated = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)), iterations=2)
+        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        valid = [c for c in contours if cv2.contourArea(c) >= min_area]
+        if valid:
+            largest = max(valid, key=cv2.contourArea)
+            rect = cv2.minAreaRect(largest)
+            found_pts_small = np.int32(cv2.boxPoints(rect))
+
+    detected = found_pts_small is not None
+
+    if detected:
+        pts_orig = found_pts_small.astype(np.float32) * scale
+        rect = np.zeros((4, 2), dtype=np.float32)
+        s = pts_orig.sum(axis=1)
+        rect[0] = pts_orig[np.argmin(s)]       # Top-Left
+        rect[2] = pts_orig[np.argmax(s)]       # Bottom-Right
+        diff = np.diff(pts_orig, axis=1)
+        rect[1] = pts_orig[np.argmin(diff)]    # Top-Right
+        rect[3] = pts_orig[np.argmax(diff)]    # Bottom-Left
+
+        # Slight inward trim (0.75%) to strip outer background shadows/slivers
+        center = rect.mean(axis=0)
+        rect = rect + 0.0075 * (center - rect)
+
+        w_top = np.linalg.norm(rect[1] - rect[0])
+        w_bot = np.linalg.norm(rect[2] - rect[3])
+        h_left = np.linalg.norm(rect[3] - rect[0])
+        h_right = np.linalg.norm(rect[2] - rect[1])
+        max_w = int(max(w_top, w_bot))
+        max_h = int(max(h_left, h_right))
+
+        max_w = max(400, max_w)
+        max_h = max(400, max_h)
+
+        pts_dst = np.array([
+            [0, 0],
+            [max_w - 1, 0],
+            [max_w - 1, max_h - 1],
+            [0, max_h - 1]
+        ], dtype=np.float32)
+
+        M = cv2.getPerspectiveTransform(rect, pts_dst)
+        warped = cv2.warpPerspective(np_bgr, M, (max_w, max_h), flags=cv2.INTER_CUBIC)
+    else:
+        warped = np_bgr.copy()
+
+    # Preserve 100% natural original colors, brightness, and contrast without automatic modifications
+    result_rgb = cv2.cvtColor(warped, cv2.COLOR_BGR2RGB)
+    return Image.fromarray(result_rgb), detected
+
+@app.route('/api/document/auto-crop', methods=['POST'])
+@app.route('/api/auto-crop', methods=['POST'])
+def auto_crop_document_endpoint():
+    """Endpoint for OpenCV Document Auto Crop, perspective warp, and paper normalization."""
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        img_b64 = data.get('image')
+        if not img_b64:
+            return jsonify({"error": "Image is required"}), 400
+
+        pil_img = decode_base64_image(img_b64)
+        np_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGBA2BGR)
+        deskewed_pil, detected = auto_crop_document_cv(np_bgr)
+        b64_res = encode_pil_to_base64(deskewed_pil, format="JPEG", quality=95)
+
+        return jsonify({
+            "success": True,
+            "dataUrl": b64_res,
+            "detected": detected
+        })
+    except Exception as e:
+        print(f"Document Auto-crop error: {e}")
+        return jsonify({"error": str(e), "success": False}), 500
+
+@app.route('/api/document/compile-pdf', methods=['POST'])
+def compile_document_pdf_endpoint():
+    """
+    Compile multiple document images into a single multi-page PDF using PIL/Pillow.
+    100% bloat-free, offline, native standard imaging.
+    """
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        images_b64 = data.get('images', [])
+        if not images_b64:
+            return jsonify({"error": "No images provided"}), 400
+
+        pil_images = []
+        for b64 in images_b64:
+            img = decode_base64_image(b64)
+            if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+                bg = Image.new('RGB', img.size, (255, 255, 255))
+                if img.mode == 'P':
+                    img = img.convert('RGBA')
+                bg.paste(img, mask=img.split()[-1])
+                pil_images.append(bg)
+            elif img.mode != 'RGB':
+                pil_images.append(img.convert('RGB'))
+            else:
+                pil_images.append(img)
+
+        if not pil_images:
+            return jsonify({"error": "Failed decoding images"}), 400
+
+        pdf_buffer = io.BytesIO()
+        first_img = pil_images[0]
+        first_img.save(
+            pdf_buffer,
+            format="PDF",
+            save_all=True,
+            append_images=pil_images[1:],
+            resolution=300.0
+        )
+        pdf_buffer.seek(0)
+        pdf_b64 = base64.b64encode(pdf_buffer.getvalue()).decode('utf-8')
+
+        return jsonify({
+            "success": True,
+            "pdfDataUrl": f"data:application/pdf;base64,{pdf_b64}",
+            "totalPages": len(pil_images)
+        })
+    except Exception as e:
+        print(f"Compile PDF error: {e}")
+        return jsonify({"error": str(e), "success": False}), 500
 
 @app.route('/api/idcard/export-single', methods=['POST'])
 def export_idcard_single():
@@ -2246,6 +2651,7 @@ def generate_idcard_sheet():
         if not items:
             return jsonify({"error": "No ID cards provided"}), 400
 
+        locked_rows = data.get('lockedRows', [])
         dpi = 300
         # A4: 210mm x 297mm -> 2480 x 3508 pixels at 300 DPI
         a4_w = 2480
@@ -2266,6 +2672,29 @@ def generate_idcard_sheet():
                 section.right_margin = Inches(margin_x / 96.0)
                 section.page_width = Inches(8.27)
                 section.page_height = Inches(11.69)
+
+            if locked_rows:
+                for l_item in locked_rows:
+                    if l_item.get('type') == 'photo_row':
+                        l_photos = l_item.get('photos', [])
+                        if l_photos:
+                            cols = min(6, len(l_photos))
+                            p_table = doc.add_table(rows=1, cols=cols)
+                            p_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+                            p_row = p_table.rows[0]
+                            for p_i, p_obj in enumerate(l_photos[:cols]):
+                                p_b64 = p_obj.get('image') or p_obj.get('url')
+                                if p_b64:
+                                    p_img = decode_base64_image(p_b64).convert("RGB")
+                                    p_buf = io.BytesIO()
+                                    p_img.save(p_buf, format="JPEG", quality=95)
+                                    p_buf.seek(0)
+                                    p_cell = p_row.cells[p_i].paragraphs[0]
+                                    p_cell.paragraph_format.space_before = Pt(0)
+                                    p_cell.paragraph_format.space_after = Pt(0)
+                                    p_run = p_cell.add_run()
+                                    p_run.add_picture(p_buf, width=Inches(1.15), height=Inches(1.48))
+                            doc.add_paragraph()
 
             table = doc.add_table(rows=len(items), cols=2)
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -2342,6 +2771,29 @@ def generate_idcard_sheet():
         card_gap_input = int(data.get('cardGap', 10))
         gap_y = max(4, int(round(card_gap_input * scale_y))) # Dynamic vertical gap between cards
 
+        # Render cross-module locked rows (e.g. passport photos locked from Photo Studio)
+        if locked_rows:
+            for l_item in locked_rows:
+                l_type = l_item.get('type')
+                if l_type == 'photo_row':
+                    l_photos = l_item.get('photos', [])
+                    if l_photos:
+                        cols = int(l_item.get('cols') or len(l_photos) or 6)
+                        p_gap = max(4, int(round(3 * scale_x)))
+                        available_w = a4_w - (margin_val * 2)
+                        p_w = int((available_w - (cols - 1) * p_gap) / cols)
+                        p_h = int(round(p_w * (45.0 / 35.0)))
+                        for p_idx, p in enumerate(l_photos):
+                            p_b64 = p.get('image') or p.get('url')
+                            if p_b64:
+                                p_img = decode_base64_image(p_b64)
+                                if p_img:
+                                    res_p = p_img.resize((p_w, p_h), Image.Resampling.LANCZOS).convert("RGB")
+                                    px = start_x + p_idx * (p_w + p_gap)
+                                    canvas.paste(res_p, (px, curr_y))
+                                    draw.rectangle([px, curr_y, px + p_w, curr_y + p_h], outline=(128, 128, 128), width=1)
+                        curr_y += p_h + gap_y
+
         for item in items:
             f_b64 = item.get('front')
             b_b64 = item.get('back')
@@ -2413,6 +2865,72 @@ def generate_idcard_sheet():
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route('/api/special-card/export', methods=['POST'])
+def export_special_card_sheet():
+    """Export special card sheet to JPG, PNG, PDF, or Word DOCX"""
+    try:
+        data = request.get_json() or {}
+        image_data = data.get('imageData')
+        out_format = (data.get('format') or 'PNG').upper()
+
+        if not image_data:
+            return jsonify({"error": "No sheet image data provided"}), 400
+
+        pil_img = decode_base64_image(image_data).convert("RGB")
+        buffered = io.BytesIO()
+
+        if out_format in ['JPG', 'JPEG']:
+            pil_img.save(buffered, format="JPEG", quality=95, dpi=(300, 300))
+            mime = "image/jpeg"
+            ext = "jpg"
+        elif out_format == 'PDF':
+            pil_img.save(buffered, format="PDF", resolution=300.0)
+            mime = "application/pdf"
+            ext = "pdf"
+        elif out_format in ['DOCX', 'WORD']:
+            import docx
+            from docx.shared import Mm, Pt
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+            doc = docx.Document()
+            sec = doc.sections[0]
+            sec.page_width = Mm(210)
+            sec.page_height = Mm(297)
+            sec.top_margin = Mm(0)
+            sec.bottom_margin = Mm(0)
+            sec.left_margin = Mm(0)
+            sec.right_margin = Mm(0)
+
+            img_buf = io.BytesIO()
+            pil_img.save(img_buf, format="JPEG", quality=95)
+            img_buf.seek(0)
+
+            p = doc.paragraphs[0] if doc.paragraphs else doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            run = p.add_run()
+            run.add_picture(img_buf, width=Mm(210), height=Mm(297))
+
+            doc.save(buffered)
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ext = "docx"
+        else:  # PNG
+            pil_img.save(buffered, format="PNG", dpi=(300, 300))
+            mime = "image/png"
+            ext = "png"
+
+        b64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+        return jsonify({
+            "success": True,
+            "dataUrl": f"data:{mime};base64,{b64}",
+            "format": ext,
+            "mime": mime
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 
 @app.route('/api/printers', methods=['GET'])
 def get_printers():
@@ -2617,8 +3135,9 @@ def native_print():
     data = request.get_json(silent=True) or {}
     base64_image = data.get('base64_image') or data.get('snapshot') or data.get('image')
     requested_printer = data.get('printer_name') or data.get('printerName')
-    paper_type = str(data.get('paper_type') or data.get('paperType') or 'Glossy').strip()
-    quality = str(data.get('quality') or 'High').strip()
+    paper_size = str(data.get('paper_size') or data.get('paperSize') or 'A4 (Standard)').strip()
+    paper_type = str(data.get('paper_type') or data.get('paperType') or 'Premium Glossy').strip()
+    quality = str(data.get('quality') or 'High Quality').strip()
     copies = int(data.get('copies') or 1)
     color_mode = str(data.get('color_mode') or data.get('colorMode') or 'color').strip().lower()
 
@@ -2706,8 +3225,8 @@ def native_print():
     except Exception as img_err:
         return jsonify({"success": False, "error": f"Failed to decode image data: {img_err}"}), 400
 
-    # 3. Access & Modify Printer DEVMODE Structure Programmatically (Zero Popups)
-    # Completely bypasses win32print.DocumentProperties UI to eliminate driver dialogs
+    # 3. Access & Modify Printer DEVMODE Structure with Official Driver Preferences
+    prompt_preferences = bool(data.get('prompt_preferences', True))
     hPrinter = None
     devmode = None
     try:
@@ -2716,47 +3235,38 @@ def native_print():
         devmode = pinfo.get('pDevMode')
 
         if devmode is not None:
-            # Check for user-configured driver private DEVMODE saved from Preferences
-            saved_loaded = False
-            for sp in [os.path.join(tempfile.gettempdir(), 'saved_devmode.dat'), os.path.join(APP_ROOT, 'saved_devmode.dat')]:
-                if os.path.exists(sp):
-                    try:
-                        with open(sp, 'rb') as f:
-                            saved_props = pickle.load(f)
-                        if isinstance(saved_props, dict):
-                            for k, v in saved_props.items():
-                                try:
-                                    setattr(devmode, k, v)
-                                except Exception:
-                                    pass
-                            saved_loaded = True
-                            print(f"[Native Print] Applied saved private DEVMODE from {sp}")
-                            break
-                    except Exception as e_load:
-                        print(f"[Native Print] Saved DEVMODE load notice: {e_load}")
-
-            if not saved_loaded:
-                # Force A4 Portrait Canvas
-                devmode.Orientation = win32con.DMORIENT_PORTRAIT
+            # Pre-populate sensible defaults
+            devmode.Orientation = win32con.DMORIENT_PORTRAIT
+            ps_lower = paper_size.lower()
+            if 'letter' in ps_lower:
+                devmode.PaperSize = win32con.DMPAPER_LETTER
+            elif 'legal' in ps_lower:
+                devmode.PaperSize = win32con.DMPAPER_LEGAL
+            elif '4x6' in ps_lower or 'photo' in ps_lower:
+                devmode.PaperSize = win32con.DMPAPER_10X15
+            else:
                 devmode.PaperSize = win32con.DMPAPER_A4
 
-                # Force Color / Grayscale
-                if color_mode in ['grayscale', 'mono', 'monochrome', 'black']:
-                    devmode.Color = win32con.DMCOLOR_MONOCHROME
-                else:
-                    devmode.Color = win32con.DMCOLOR_COLOR
+            if color_mode in ['grayscale', 'mono', 'monochrome', 'black']:
+                devmode.Color = win32con.DMCOLOR_MONOCHROME
+            else:
+                devmode.Color = win32con.DMCOLOR_COLOR
 
-                # Force Print Quality: High (DMRES_HIGH signals driver to apply maximum DPI)
+            q_lower = quality.lower()
+            if 'draft' in q_lower:
+                devmode.PrintQuality = win32con.DMRES_DRAFT
+            elif 'standard' in q_lower:
+                devmode.PrintQuality = win32con.DMRES_MEDIUM
+            else:
                 devmode.PrintQuality = win32con.DMRES_HIGH
 
-                # Force Media Type: Glossy Paper
-                paper_lower = paper_type.lower()
-                if any(k in paper_lower for k in ['glossy', 'photo', 'ultra', 'premium']):
-                    devmode.MediaType = win32con.DMMEDIA_GLOSSY
-                elif 'transparency' in paper_lower:
-                    devmode.MediaType = win32con.DMMEDIA_TRANSPARENCY
-                else:
-                    devmode.MediaType = win32con.DMMEDIA_STANDARD
+            paper_lower = paper_type.lower()
+            if any(k in paper_lower for k in ['glossy', 'photo', 'ultra', 'premium']):
+                devmode.MediaType = win32con.DMMEDIA_GLOSSY
+            elif 'transparency' in paper_lower:
+                devmode.MediaType = win32con.DMMEDIA_TRANSPARENCY
+            else:
+                devmode.MediaType = win32con.DMMEDIA_STANDARD
 
             if copies > 1:
                 devmode.Copies = copies
@@ -2769,12 +3279,6 @@ def native_print():
                 win32con.DM_PRINTQUALITY |
                 win32con.DM_MEDIATYPE
             )
-
-            pinfo['pDevMode'] = devmode
-            try:
-                win32print.SetPrinter(hPrinter, 2, pinfo, 0)
-            except Exception:
-                pass
     except Exception as e_dm:
         print(f"[Native Print] DEVMODE configuration warning: {e_dm}", file=sys.stderr)
     finally:

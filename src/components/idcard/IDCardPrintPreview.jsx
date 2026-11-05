@@ -7,8 +7,12 @@ import {
   Trash2,
   Layers,
   Sparkles,
-  Loader2
+  Loader2,
+  X,
+  Lock,
+  Unlock
 } from 'lucide-react';
+import { usePrintLock } from '../../context/PrintLockContext';
 
 export default function IDCardPrintPreview({
   idCardQueue,
@@ -30,13 +34,32 @@ export default function IDCardPrintPreview({
   onUpdatePairOffset
 }) {
   const [selectedCardIdx, setSelectedCardIdx] = useState('all');
+  const [selectedActionCardIdx, setSelectedActionCardIdx] = useState(null);
+  const [selectedLockedId, setSelectedLockedId] = useState(null);
   const [previewZoom, setPreviewZoom] = useState(1.0);
+
+  const { lockedPrintItems, lockItem, unlockItem, clearLockedItems } = usePrintLock();
 
   useEffect(() => {
     if (typeof selectedCardIdx === 'number' && selectedCardIdx >= idCardQueue.length) {
       setSelectedCardIdx(idCardQueue.length > 0 ? idCardQueue.length - 1 : 'all');
     }
   }, [idCardQueue.length, selectedCardIdx]);
+
+  // Outside click listener to deselect locked rows or action cards
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (
+        !e.target.closest('.selectable-id-row') &&
+        !e.target.closest('#preview-header')
+      ) {
+        setSelectedActionCardIdx(null);
+        setSelectedLockedId(null);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsideClick);
+    return () => window.removeEventListener('pointerdown', handleOutsideClick);
+  }, []);
 
   return (
     <div id="right-panel" className="bg-white rounded-xl border border-slate-200 shadow-2xs p-3.5 flex flex-col justify-between h-full overflow-hidden">
@@ -155,17 +178,131 @@ export default function IDCardPrintPreview({
             A4 • ID SHEET
           </div>
 
-          {idCardQueue.length === 0 ? (
-            <div
-              data-html2canvas-ignore="true"
-              className="h-44 flex flex-col items-center justify-center text-slate-400 text-center p-3 no-print select-none"
-            >
-              <Layers className="w-8 h-8 mb-1.5 stroke-1 text-slate-300" />
-              <p className="text-[11px] font-semibold text-slate-600">Print Sheet is Empty</p>
-              <p className="text-[9px] text-slate-400 mt-0.5 max-w-[170px]">
-                Add Front & Back ID card pairs from editor (Max 5 cards per A4 sheet).
-              </p>
+          {/* Cross-Module Persistent Locked Rows */}
+          {lockedPrintItems && lockedPrintItems.length > 0 && (
+            <div className="locked-sheet-section w-full mb-2 pb-1.5 border-b-2 border-dashed border-amber-300 relative select-none">
+              <div
+                data-html2canvas-ignore="true"
+                className="flex items-center justify-between text-[8px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1 py-0.5 rounded-xs mb-1.5 no-print"
+              >
+                <span className="flex items-center gap-1">
+                  <Lock className="w-2.5 h-2.5 text-amber-600" />
+                  <span>Locked Rows ({lockedPrintItems.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={clearLockedItems}
+                  className="text-[7.5px] text-amber-700 hover:text-red-600 font-semibold cursor-pointer underline"
+                >
+                  Clear All
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5 items-start w-full">
+                {lockedPrintItems.map((item, lIdx) => {
+                  const isLockedSelected = selectedLockedId === item.id;
+                  const isPhotoRow = item.type === 'photo_row';
+                  const isId = item.type === 'idcard_row' || item.type === 'idcard_pair' || item.type === 'idcard';
+                  return (
+                    <div
+                      key={item.id || lIdx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedLockedId(isLockedSelected ? null : item.id);
+                        setSelectedActionCardIdx(null);
+                      }}
+                      className={`selectable-id-row relative group bg-white shadow-2xs border border-amber-400 rounded-sm p-0.5 w-full transition-all cursor-pointer ${
+                        isLockedSelected ? 'ring-2 ring-amber-500 ring-offset-1 bg-amber-50/40' : 'hover:border-amber-600'
+                      }`}
+                      title={`Locked ${isPhotoRow ? 'Photo Row' : 'ID Card'} - Click to Unlock`}
+                    >
+                      {/* Locked item badge with clean inline Unlock button (Zero shadow on card) */}
+                      <div
+                        data-html2canvas-ignore="true"
+                        className="absolute -top-2.5 left-1 z-20 bg-amber-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-1.5 no-print select-none"
+                        title="Locked to A4 Sheet"
+                      >
+                        <Lock className="w-2 h-2" />
+                        <span>{isPhotoRow ? `Photo Row (${item.photos?.length || 6})` : 'Locked ID'}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            unlockItem(item.id);
+                            setSelectedLockedId(null);
+                          }}
+                          className="ml-1 px-1 py-0.2 bg-amber-800 hover:bg-red-600 rounded text-white text-[7.5px] font-bold flex items-center gap-0.5 cursor-pointer transition-colors"
+                          title="Unlock this item"
+                        >
+                          <Unlock className="w-2 h-2" />
+                          <span>Unlock</span>
+                        </button>
+                      </div>
+
+                      {isPhotoRow ? (
+                        <div
+                          className="grid gap-0.5 w-full pt-0.5"
+                          style={{
+                            gridTemplateColumns: `repeat(${item.cols || item.photos?.length || 6}, minmax(0, 1fr))`
+                          }}
+                        >
+                          {item.photos?.map((p, pIdx) => (
+                            <div
+                              key={pIdx}
+                              className="bg-slate-100 rounded-xs overflow-hidden"
+                              style={{
+                                border: '0.5px solid #808080',
+                                aspectRatio: item.aspectRatio || '35 / 45'
+                              }}
+                            >
+                              <img src={p.image} alt={p.code || 'photo'} className="w-full h-full object-cover pointer-events-none" />
+                            </div>
+                          ))}
+                        </div>
+                      ) : isId ? (
+                        <div className="flex items-center w-full aspect-[171.2/54]">
+                          <div className="flex-1 h-full overflow-hidden">
+                            <img src={item.front || item.image} alt="Front" className="w-full h-full object-fill pointer-events-none" />
+                          </div>
+                          {item.back && (
+                            <>
+                              <div className="w-[1px] h-full bg-slate-900 opacity-70" />
+                              <div className="flex-1 h-full overflow-hidden">
+                                <img src={item.back} alt="Back" className="w-full h-full object-fill pointer-events-none" />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <img src={item.image} alt="Locked" className="w-full h-full object-cover pointer-events-none" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
+          )}
+
+          {idCardQueue.length === 0 ? (
+            lockedPrintItems && lockedPrintItems.length > 0 ? (
+              <div
+                data-html2canvas-ignore="true"
+                className="py-6 flex flex-col items-center justify-center text-slate-400 text-center p-2 no-print select-none border border-dashed border-slate-200 rounded-sm"
+              >
+                <p className="text-[10px] font-semibold text-slate-500">Workspace ready below locked items</p>
+                <p className="text-[8.5px] text-slate-400 mt-0.5">Add Front & Back ID cards to place them here.</p>
+              </div>
+            ) : (
+              <div
+                data-html2canvas-ignore="true"
+                className="h-44 flex flex-col items-center justify-center text-slate-400 text-center p-3 no-print select-none"
+              >
+                <Layers className="w-8 h-8 mb-1.5 stroke-1 text-slate-300" />
+                <p className="text-[11px] font-semibold text-slate-600">Print Sheet is Empty</p>
+                <p className="text-[9px] text-slate-400 mt-0.5 max-w-[170px]">
+                  Add Front & Back ID card pairs from editor (Max 5 cards per A4 sheet).
+                </p>
+              </div>
+            )
           ) : (
             <div className="flex flex-col">
               {idCardQueue.map((pair, index) => {
@@ -180,9 +317,13 @@ export default function IDCardPrintPreview({
                 return (
                   <div
                     key={pair.id || index}
-                    onClick={() => setSelectedCardIdx(index)}
-                    className={`idcard-pair-wrapper group relative rounded-none bg-transparent transition-all p-0 m-0 cursor-pointer ${
-                      isSelected ? 'ring-2 ring-blue-500 ring-offset-1 z-10' : ''
+                    onClick={() => {
+                      setSelectedCardIdx(index);
+                      setSelectedActionCardIdx(selectedActionCardIdx === index ? null : index);
+                      setSelectedLockedId(null);
+                    }}
+                    className={`selectable-id-row idcard-pair-wrapper group relative rounded-none bg-transparent transition-all p-0 m-0 cursor-pointer ${
+                      selectedActionCardIdx === index ? 'ring-2 ring-blue-500 ring-offset-1 z-10' : ''
                     }`}
                     style={{
                       border: 'none',
@@ -196,26 +337,58 @@ export default function IDCardPrintPreview({
                       '--card-offset-y-print': `${offsetYMm.toFixed(2)}mm`,
                       '--card-gap-print': isLast ? '0mm' : `${cardGapMm.toFixed(2)}mm`
                     }}
-                    title={`Click to adjust margins for ID #${index + 1}`}
+                    title={`Click for Options: Delete ❌ or Lock 🔒 (ID #${index + 1})`}
                   >
-                    {/* Pair Index & Delete Button on Hover (Ignored in export & print) */}
+                    {/* Pair Index, Lock & Delete Controls (Zero black shadow, 100% visible card) */}
                     <div
                       data-html2canvas-ignore="true"
-                      className="absolute -top-2.5 right-1 z-20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 bg-white border border-slate-200 rounded-full px-1.5 py-0.5 shadow-xs no-print select-none"
+                      className={`absolute -top-3 right-1 z-20 transition-all flex items-center gap-1.5 bg-white border border-slate-300 rounded-md px-1.5 py-0.5 shadow-sm no-print select-none ${
+                        selectedActionCardIdx === index ? 'opacity-100 ring-1 ring-blue-500' : 'opacity-0 group-hover:opacity-100'
+                      }`}
                     >
-                      <span className="text-[9px] font-bold text-slate-600">
+                      <span className="text-[9px] font-bold text-slate-700">
                         ID #{index + 1}
                       </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeletePair(index);
-                        }}
-                        className="text-red-500 hover:text-red-700 p-0.5 cursor-pointer"
-                        title="Remove this ID card pair"
-                      >
-                        <Trash2 className="w-2.5 h-2.5" />
-                      </button>
+                      <div className="flex items-center gap-1 border-l border-slate-200 pl-1">
+                        {/* 🔒 Lock Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            lockItem({
+                              id: pair.id || `idcard_row_${index}_${Date.now()}`,
+                              module: 'IDCardStudio',
+                              type: pair.isDoc ? 'doc' : 'idcard_row',
+                              front: pair.front,
+                              back: pair.back,
+                              docImage: pair.docImage,
+                              image: pair.front || pair.docImage,
+                              aspectRatio: pair.isDoc ? '1 / 1.414' : '171.2 / 54'
+                            });
+                            onDeletePair(index);
+                            setSelectedActionCardIdx(null);
+                          }}
+                          className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded p-0.5 cursor-pointer flex items-center gap-0.5 transition-colors"
+                          title="Lock this ID card to A4 sheet"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          <span className="text-[8px] font-bold">Lock</span>
+                        </button>
+                        {/* ❌ Delete Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeletePair(index);
+                            setSelectedActionCardIdx(null);
+                          }}
+                          className="text-red-500 hover:text-red-700 hover:bg-red-50 rounded p-0.5 cursor-pointer flex items-center gap-0.5 transition-colors"
+                          title="Remove this ID card from sheet"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                          <span className="text-[8px] font-bold">Delete</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Render either Full A4 Document (Docs Mode) or CR80 Front + Back Pair */}

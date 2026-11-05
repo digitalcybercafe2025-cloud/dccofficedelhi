@@ -3,9 +3,11 @@ import IDCardTypeSelector from '../idcard/IDCardTypeSelector';
 import IDCardToolsPanel from '../idcard/IDCardToolsPanel';
 import IDCardEditorCanvas from '../idcard/IDCardEditorCanvas';
 import IDCardPrintPreview from '../idcard/IDCardPrintPreview';
+import SpecialCardStudio from '../idcard/SpecialCardStudio';
 import { DEFAULT_ID_CARDS } from '../../utils/sampleIdCards';
 import { exportIDCardSingle, generateIDCardSheet } from '../../utils/api';
 import { flattenTextToCanvas, compositeTextOverlays } from '../../utils/compositeTextOverlays';
+import { usePrintLock } from '../../context/PrintLockContext';
 
 export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' }) {
   // 1. ID Card Type State
@@ -27,11 +29,13 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
     height: 38
   });
 
-  // 4. Localized Filters (matching screenshot slider levels)
+  // 4. Localized Filters (Default 100% neutral original)
   const [adjustments, setAdjustments] = useState({
-    brightness: 125,
-    contrast: 110,
-    saturation: 100
+    brightness: 100,
+    contrast: 100,
+    saturation: 100,
+    beautify: false,
+    autoCorrect: false
   });
 
   // 5. Draggable Text Overlays (clean default, populated when mobile detected or user clicks + Add Text)
@@ -79,6 +83,9 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
   const [isExporting, setIsExporting] = useState(false);
   const [exportingFormat, setExportingFormat] = useState(null);
   const [isPrinting, setIsPrinting] = useState(false);
+
+  // Cross-module persistent print locks (e.g. passport photo rows locked in Photo Studio)
+  const { lockedPrintItems } = usePrintLock();
 
   // Sync margin adjustments to localStorage
   useEffect(() => {
@@ -353,7 +360,8 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
       const result = await generateIDCardSheet(idCardQueue, format, {
         marginX,
         marginY,
-        cardGap
+        cardGap,
+        lockedRows: lockedPrintItems
       });
 
       if (result.dataUrl) {
@@ -385,7 +393,7 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
   };
 
   // Captures the exact final rendered preview layout (combined canvas with applied margins, gaps, and exact scaling)
-  const capturePreviewLayoutSnapshot = async (queue, mX = 16, mY = 24, cGap = 10) => {
+  const capturePreviewLayoutSnapshot = async (queue, mX = 16, mY = 24, cGap = 10, lockedRows = []) => {
     return new Promise(async (resolve) => {
       try {
         const canvas = document.createElement('canvas');
@@ -422,6 +430,30 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
             i.onerror = () => res(null);
             i.src = src;
           });
+
+        // Render cross-module locked rows (e.g. passport photo rows locked from Photo Studio)
+        if (lockedRows && lockedRows.length > 0) {
+          for (const item of lockedRows) {
+            if (item.type === 'photo_row' && item.photos?.length > 0) {
+              const cols = item.cols || item.photos.length || 6;
+              const photoGap = 12;
+              const photoW = Math.floor((availableW - ((cols - 1) * photoGap)) / cols);
+              const photoH = Math.round(photoW * (45.0 / 35.0));
+              for (let pIdx = 0; pIdx < item.photos.length; pIdx++) {
+                const photo = item.photos[pIdx];
+                const pImg = await loadImg(photo.image || photo.url);
+                if (pImg) {
+                  const pX = startX + pIdx * (photoW + photoGap);
+                  ctx.drawImage(pImg, pX, currY, photoW, photoH);
+                  ctx.lineWidth = 1;
+                  ctx.strokeStyle = '#808080';
+                  ctx.strokeRect(pX, currY, photoW, photoH);
+                }
+              }
+              currY += photoH + gapY;
+            }
+          }
+        }
 
         for (const item of queue) {
           const offsetX = Math.round((item.offsetX || 0) * scaleX);
@@ -503,7 +535,8 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
         const sheetRes = await generateIDCardSheet(idCardQueue, 'PNG', {
           marginX,
           marginY,
-          cardGap
+          cardGap,
+          lockedRows: lockedPrintItems
         });
         if (sheetRes?.dataUrl) {
           sheetSnapshot = sheetRes.dataUrl;
@@ -513,7 +546,7 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
       }
 
       if (!sheetSnapshot) {
-        sheetSnapshot = await capturePreviewLayoutSnapshot(idCardQueue, marginX, marginY, cardGap);
+        sheetSnapshot = await capturePreviewLayoutSnapshot(idCardQueue, marginX, marginY, cardGap, lockedPrintItems);
       }
 
       if (window.ipcRenderer?.send) {
@@ -524,7 +557,8 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
           marginX,
           marginY,
           cardGap,
-          snapshot: sheetSnapshot
+          snapshot: sheetSnapshot,
+          lockedRows: lockedPrintItems
         });
       } else if (window.electronAPI?.print) {
         await window.electronAPI.print({ deviceName: activePrinter });
@@ -562,54 +596,66 @@ export default function IDCardStudioWorkspace({ activePrinter = 'Epson L3560' })
         </div>
       </div>
 
-      {/* COLUMN 2: CENTER PANEL (Core Editor Canvas) */}
-      <div className="col-span-5 flex flex-col h-full overflow-hidden no-print">
-        <IDCardEditorCanvas
-          selectedType={selectedType}
-          frontCropped={frontCropped}
-          frontOriginal={frontOriginal}
-          backCropped={backCropped}
-          backOriginal={backOriginal}
-          onUpdateCardImage={handleUpdateCardImage}
-          onUpdateBothSides={handleUpdateBothSides}
-          onUpdateCroppedImage={handleUpdateCroppedImage}
-          activeSide={activeSide}
-          onSelectSide={setActiveSide}
-          activeTool={activeTool}
-          adjustments={adjustments}
-          selectionBox={selectionBox}
-          setSelectionBox={setSelectionBox}
-          textOverlays={textOverlays}
-          setTextOverlays={setTextOverlays}
-          onDownloadSingle={handleDownloadSingle}
-          onAddToPrintPreview={handleAddToPrintPreview}
-          cr80Settings={cr80Settings}
-          setCr80Settings={setCr80Settings}
-        />
-      </div>
+      {selectedType === 'special' ? (
+        <div className="col-span-9 flex flex-col h-full overflow-hidden">
+          <SpecialCardStudio
+            activePrinter={activePrinter}
+            adjustments={adjustments}
+            onChangeAdjustments={setAdjustments}
+          />
+        </div>
+      ) : (
+        <>
+          {/* COLUMN 2: CENTER PANEL (Core Editor Canvas) */}
+          <div className="col-span-5 flex flex-col h-full overflow-hidden no-print">
+            <IDCardEditorCanvas
+              selectedType={selectedType}
+              frontCropped={frontCropped}
+              frontOriginal={frontOriginal}
+              backCropped={backCropped}
+              backOriginal={backOriginal}
+              onUpdateCardImage={handleUpdateCardImage}
+              onUpdateBothSides={handleUpdateBothSides}
+              onUpdateCroppedImage={handleUpdateCroppedImage}
+              activeSide={activeSide}
+              onSelectSide={setActiveSide}
+              activeTool={activeTool}
+              adjustments={adjustments}
+              selectionBox={selectionBox}
+              setSelectionBox={setSelectionBox}
+              textOverlays={textOverlays}
+              setTextOverlays={setTextOverlays}
+              onDownloadSingle={handleDownloadSingle}
+              onAddToPrintPreview={handleAddToPrintPreview}
+              cr80Settings={cr80Settings}
+              setCr80Settings={setCr80Settings}
+            />
+          </div>
 
-      {/* COLUMN 3: RIGHT PANEL (Print Preview & Output Controls) */}
-      <div className="col-span-4 flex flex-col h-full overflow-hidden">
-        <IDCardPrintPreview
-          idCardQueue={idCardQueue}
-          onDeletePair={handleDeletePair}
-          onClearQueue={() => setIdCardQueue([])}
-          layoutFormat={layoutFormat}
-          onChangeLayoutFormat={setLayoutFormat}
-          onExport={handleExportSheet}
-          onDirectPrint={handleDirectPrint}
-          isExporting={isExporting}
-          exportingFormat={exportingFormat}
-          isPrinting={isPrinting}
-          marginX={marginX}
-          marginY={marginY}
-          onChangeMarginX={setMarginX}
-          onChangeMarginY={setMarginY}
-          cardGap={cardGap}
-          onChangeCardGap={setCardGap}
-          onUpdatePairOffset={handleUpdatePairOffset}
-        />
-      </div>
+          {/* COLUMN 3: RIGHT PANEL (Print Preview & Output Controls) */}
+          <div className="col-span-4 flex flex-col h-full overflow-hidden">
+            <IDCardPrintPreview
+              idCardQueue={idCardQueue}
+              onDeletePair={handleDeletePair}
+              onClearQueue={() => setIdCardQueue([])}
+              layoutFormat={layoutFormat}
+              onChangeLayoutFormat={setLayoutFormat}
+              onExport={handleExportSheet}
+              onDirectPrint={handleDirectPrint}
+              isExporting={isExporting}
+              exportingFormat={exportingFormat}
+              isPrinting={isPrinting}
+              marginX={marginX}
+              marginY={marginY}
+              onChangeMarginX={setMarginX}
+              onChangeMarginY={setMarginY}
+              cardGap={cardGap}
+              onChangeCardGap={setCardGap}
+              onUpdatePairOffset={handleUpdatePairOffset}
+            />
+          </div>
+        </>
+      )}
     </main>
   );
 }

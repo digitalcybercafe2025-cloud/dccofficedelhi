@@ -68,3 +68,54 @@ export async function renderPdfWithPdfJs(pdfDataUrlOrBytes, password = null, sca
     throw err;
   }
 }
+
+/**
+ * Render all pages of a PDF document to an array of high-res image data URLs
+ */
+export async function renderAllPdfPages(pdfDataUrlOrBytes, password = null, scale = 2.0) {
+  try {
+    let rawData;
+    if (typeof pdfDataUrlOrBytes === 'string') {
+      const b64 = pdfDataUrlOrBytes.includes(',')
+        ? pdfDataUrlOrBytes.split(',')[1]
+        : pdfDataUrlOrBytes;
+      const binStr = atob(b64);
+      rawData = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        rawData[i] = binStr.charCodeAt(i);
+      }
+    } else {
+      rawData = pdfDataUrlOrBytes;
+    }
+
+    const loadingTask = pdfjsLib.getDocument({
+      data: rawData,
+      password: password || undefined
+    });
+
+    const pdfDoc = await loadingTask.promise;
+    const totalPages = pdfDoc.numPages;
+    const pages = [];
+
+    for (let p = 1; p <= totalPages; p++) {
+      const page = await pdfDoc.getPage(p);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+
+      await page.render({
+        canvasContext: ctx,
+        viewport: viewport
+      }).promise;
+
+      pages.push(canvas.toDataURL('image/jpeg', 0.95));
+    }
+
+    return pages;
+  } catch (err) {
+    console.error('renderAllPdfPages error:', err);
+    throw err;
+  }
+}

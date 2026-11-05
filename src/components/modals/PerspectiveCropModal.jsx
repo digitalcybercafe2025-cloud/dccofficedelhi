@@ -142,15 +142,15 @@ export default function PerspectiveCropModal({
   onClose,
   imageSrc,
   onApplyCrop,
-  preset = 'a4', // 'a4' | 'card' | 'auto'
+  preset = 'auto', // 'auto' (Natural proportion) | 'a4' | 'card'
   title = 'Special Card: Rotate & Free Perspective Crop'
 }) {
   const [workingImage, setWorkingImage] = useState(null);
   const [isRotating, setIsRotating] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
 
-  // Target aspect ratio preset: 'card' (54/85.6) | 'a4' (1.414) | 'auto' (0 = natural)
-  const [activePreset, setActivePreset] = useState(preset);
+  // Target aspect ratio preset: 'auto' (0 = natural) | 'card' (54/85.6) | 'a4' (1.414)
+  const [activePreset, setActivePreset] = useState(preset || 'auto');
 
   // Document Enhancement Controls: Brightness, Contrast, Correction, Auto Beautify
   const [brightness, setBrightness] = useState(0); // -40 to +40

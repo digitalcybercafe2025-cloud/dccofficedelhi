@@ -8,7 +8,9 @@ const { createClient } = require('@supabase/supabase-js');
 const os = require('os');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://yjcexuoriwevasjixwkh.supabase.co';
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || '';
+const SUPABASE_ANON_KEY =
+  process.env.SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqY2V4dW9yaXdldmFzaml4d2toIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI0OTg4NjMsImV4cCI6MjEwODA3NDg2M30.8zvIOP2m3_gOB8Jd5hDjY_jnNjihEBOB5uOSHuLKcVw';
 const MASTER_MACHINE_ID = 'e08fe0d4-fddc-4ede-9c15-460ccabb22c4';
 const MASTER_MACHINE_IDS = [MASTER_MACHINE_ID];
 

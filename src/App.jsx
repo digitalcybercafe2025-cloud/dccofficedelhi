@@ -22,6 +22,8 @@ import {
   getPrinters
 } from './utils/api';
 import { Loader2 } from 'lucide-react';
+import { PASSPORT_PHOTO_SIZES } from './utils/photoSizes';
+import { PrintLockProvider } from './context/PrintLockContext';
 
 export default function App() {
   // Completely isolated sub-window routing for Print Hub
@@ -82,8 +84,15 @@ export default function App() {
   const [colorModalOpen, setColorModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
-  const [selectedSize, setSelectedSize] = useState({ id: 'in_passport', name: 'Indian Passport', widthMm: 35, heightMm: 45 });
+  const [selectedSize, setSelectedSize] = useState(PASSPORT_PHOTO_SIZES[0]);
   const [activeTool, setActiveTool] = useState(null);
+
+  const handleSelectSize = (newSize) => {
+    setSelectedSize(newSize);
+    if (newSize?.cols) {
+      setCopies(newSize.cols);
+    }
+  };
 
   // Undo / Redo history
   const [history, setHistory] = useState([]);
@@ -391,7 +400,21 @@ export default function App() {
     });
   };
 
-  // Row-wise deletion (removes exactly the 6 photos in the selected row)
+  // Row-wise restoration (when unlocking a locked row)
+  const handleRestoreRow = (photos) => {
+    if (!photos || photos.length === 0) return;
+    setPrintQueue((prev) => [
+      ...prev,
+      {
+        id: `restored_${Date.now()}`,
+        code: photos[0].code || 'C',
+        image: photos[0].image,
+        count: photos.length
+      }
+    ]);
+  };
+
+  // Row-wise deletion (removes exactly the photos in the selected row respecting adaptive columns)
   const handleDeleteRow = (rowIndex) => {
     const flat = [];
     printQueue.forEach((item) => {
@@ -400,8 +423,9 @@ export default function App() {
       }
     });
 
-    const start = rowIndex * 6;
-    const end = start + 6;
+    const cols = selectedSize?.cols || 6;
+    const start = rowIndex * cols;
+    const end = start + cols;
     const remaining = flat.filter((_, idx) => idx < start || idx >= end);
 
     // Reconstruct queue
@@ -417,6 +441,28 @@ export default function App() {
     setPrintQueue(newQueue);
   };
 
+  // Delete an individual photo by its globalIndex in the flat preview
+  const handleDeleteSinglePhoto = (globalIndex) => {
+    let currentIdx = 0;
+    setPrintQueue((prev) => {
+      const nextQueue = [];
+      for (const item of prev) {
+        const start = currentIdx;
+        const end = currentIdx + item.count;
+        currentIdx = end;
+
+        if (globalIndex >= start && globalIndex < end) {
+          if (item.count > 1) {
+            nextQueue.push({ ...item, count: item.count - 1 });
+          }
+        } else {
+          nextQueue.push(item);
+        }
+      }
+      return nextQueue;
+    });
+  };
+
   const [exportingFormat, setExportingFormat] = useState(null);
 
   const handleExport = async (format = 'PNG') => {
@@ -424,7 +470,13 @@ export default function App() {
     setIsExporting(true);
     setExportingFormat(format);
     try {
-      const result = await generateA4Sheet(printQueue, format, { marginX, marginY });
+      const result = await generateA4Sheet(printQueue, format, {
+        marginX,
+        marginY,
+        cols: selectedSize?.cols || 6,
+        widthMm: selectedSize?.widthMm || 35,
+        heightMm: selectedSize?.heightMm || 45
+      });
       if (result.dataUrl) {
         const ext = (result.format || format).toLowerCase();
         if (window.electronAPI?.saveFileDialog && window.electronAPI?.saveFile) {
@@ -461,7 +513,13 @@ export default function App() {
     try {
       let photoSnapshot = null;
       try {
-        const sheetRes = await generateA4Sheet(printQueue, 'PNG', { marginX, marginY });
+        const sheetRes = await generateA4Sheet(printQueue, 'PNG', {
+          marginX,
+          marginY,
+          cols: selectedSize?.cols || 6,
+          widthMm: selectedSize?.widthMm || 35,
+          heightMm: selectedSize?.heightMm || 45
+        });
         if (sheetRes?.dataUrl) {
           photoSnapshot = sheetRes.dataUrl;
         }
@@ -539,9 +597,10 @@ export default function App() {
     String(licenseStatus?.machineId || '').trim().toLowerCase().endsWith('22c4');
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#f1f5f9] overflow-hidden text-slate-800">
-      {/* 1. HEADER SECTION */}
-      <Header
+    <PrintLockProvider>
+      <div className="flex flex-col h-screen w-screen bg-[#f1f5f9] overflow-hidden text-slate-800">
+        {/* 1. HEADER SECTION */}
+        <Header
         shopName={shopName}
         activeModule={activeModule}
         onSelectModule={setActiveModule}
@@ -556,8 +615,8 @@ export default function App() {
         onOpenActivation={() => setShowManualLockScreen(true)}
       />
 
-      {/* 2. MODULAR WORKSPACES */}
-      {activeModule === 'PhotoStudio' && (
+      {/* 2. MODULAR WORKSPACES - Kept mounted to preserve all work, uploaded cards, and queues during tab switching */}
+      <div className={`flex-1 flex flex-col overflow-hidden ${activeModule === 'PhotoStudio' ? '' : 'hidden'}`}>
         <PhotoStudioWorkspace
           customers={customers}
           activeCustomerId={activeCustomerId}
@@ -568,6 +627,8 @@ export default function App() {
           isEnhancingPhoto={isEnhancingPhoto}
           copies={copies}
           onChangeCopies={setCopies}
+          selectedSize={selectedSize}
+          onSelectSize={handleSelectSize}
           onAddToPrintPreview={handleAddToPrintPreview}
           onOpenSizeModal={() => setSizeModalOpen(true)}
           onOpenColorModal={() => setColorModalOpen(true)}
@@ -584,6 +645,8 @@ export default function App() {
           canRedo={historyIndex < history.length - 1}
           printQueue={printQueue}
           onDeleteRow={handleDeleteRow}
+          onRestoreRow={handleRestoreRow}
+          onDeleteSinglePhoto={handleDeleteSinglePhoto}
           marginX={marginX}
           marginY={marginY}
           layoutFormat={layoutFormat}
@@ -596,20 +659,18 @@ export default function App() {
           onChangeMarginX={setMarginX}
           onChangeMarginY={setMarginY}
         />
-      )}
+      </div>
 
-      {activeModule === 'FileStorageHub' && <FileStorageHubWorkspace />}
-
-      {activeModule === 'IDCardStudio' && (
+      <div className={`flex-1 flex flex-col overflow-hidden ${activeModule === 'IDCardStudio' ? '' : 'hidden'}`}>
         <IDCardStudioWorkspace activePrinter={activePrinter} />
-      )}
+      </div>
 
       {/* Modals */}
       <SizeModal
         isOpen={sizeModalOpen}
         onClose={() => setSizeModalOpen(false)}
         selectedSize={selectedSize}
-        onSelectSize={setSelectedSize}
+        onSelectSize={handleSelectSize}
       />
 
       <ColorAdjustModal
@@ -647,5 +708,6 @@ export default function App() {
         />
       )}
     </div>
-  );
+  </PrintLockProvider>
+);
 }

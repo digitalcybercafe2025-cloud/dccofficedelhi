@@ -636,6 +636,7 @@ export default function IDCardEditorCanvas({
       // Auto-detect and select resident photo on Front card
       if (side === 'front' && pageCropRes?.photoBox) {
         setSelectionBox(pageCropRes.photoBox);
+        setIsSelectionActive(true);
       }
 
       if (!detectedMobile && side === 'front') {
@@ -757,6 +758,7 @@ export default function IDCardEditorCanvas({
       const pBox = cropRes?.front?.photoBox || cropRes?.photoBox;
       if (pBox) {
         setSelectionBox(pBox);
+        setIsSelectionActive(true);
       }
     }
 
@@ -1153,9 +1155,154 @@ export default function IDCardEditorCanvas({
     setDraggableTextId(newId);
   };
 
+  // Resident photo frame selection state (Active / Inactive for drag handles & frame border)
+  const [isSelectionActive, setIsSelectionActive] = useState(true);
+
   // Marquee mouse drag creation
   const [isDrawingMarquee, setIsDrawingMarquee] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+
+  // Selection box dragging & resizing ref
+  const selectionDragRef = useRef({
+    active: false,
+    mode: null, // 'move' | 'nw' | 'ne' | 'sw' | 'se'
+    side: 'front',
+    startX: 0,
+    startY: 0,
+    box: null,
+    rect: null
+  });
+
+  const handleSelectionBoxPointerDown = (e, side) => {
+    e.stopPropagation();
+    const targetRef = side === 'front' ? frontContainerRef : backContainerRef;
+    const rect = targetRef.current?.getBoundingClientRect();
+    if (!rect || !selectionBox) return;
+
+    selectionDragRef.current = {
+      active: true,
+      mode: 'move',
+      side,
+      startX: e.clientX,
+      startY: e.clientY,
+      box: { ...selectionBox },
+      rect
+    };
+    setIsSelectionActive(true);
+  };
+
+  const handleResizeHandlePointerDown = (e, handle, side) => {
+    e.stopPropagation();
+    const targetRef = side === 'front' ? frontContainerRef : backContainerRef;
+    const rect = targetRef.current?.getBoundingClientRect();
+    if (!rect || !selectionBox) return;
+
+    selectionDragRef.current = {
+      active: true,
+      mode: handle,
+      side,
+      startX: e.clientX,
+      startY: e.clientY,
+      box: { ...selectionBox },
+      rect
+    };
+    setIsSelectionActive(true);
+  };
+
+  // Drag-to-move & corner-dot-resize event listener
+  useEffect(() => {
+    const handlePointerMove = (e) => {
+      if (!selectionDragRef.current.active || !selectionDragRef.current.box || !selectionDragRef.current.rect) return;
+      const { mode, startX, startY, box, rect } = selectionDragRef.current;
+
+      const deltaXPct = ((e.clientX - startX) / rect.width) * 100;
+      const deltaYPct = ((e.clientY - startY) / rect.height) * 100;
+
+      if (mode === 'move') {
+        const newX = Math.max(0, Math.min(100 - box.width, box.x + deltaXPct));
+        const newY = Math.max(0, Math.min(100 - box.height, box.y + deltaYPct));
+        setSelectionBox({
+          ...box,
+          x: Math.round(newX * 10) / 10,
+          y: Math.round(newY * 10) / 10
+        });
+      } else if (mode === 'se') {
+        const newW = Math.max(5, Math.min(100 - box.x, box.width + deltaXPct));
+        const newH = Math.max(5, Math.min(100 - box.y, box.height + deltaYPct));
+        setSelectionBox({
+          ...box,
+          width: Math.round(newW * 10) / 10,
+          height: Math.round(newH * 10) / 10
+        });
+      } else if (mode === 'nw') {
+        const maxX = box.x + box.width - 5;
+        const maxY = box.y + box.height - 5;
+        const newX = Math.max(0, Math.min(maxX, box.x + deltaXPct));
+        const newY = Math.max(0, Math.min(maxY, box.y + deltaYPct));
+        const newW = box.width + (box.x - newX);
+        const newH = box.height + (box.y - newY);
+        setSelectionBox({
+          x: Math.round(newX * 10) / 10,
+          y: Math.round(newY * 10) / 10,
+          width: Math.round(newW * 10) / 10,
+          height: Math.round(newH * 10) / 10
+        });
+      } else if (mode === 'ne') {
+        const maxY = box.y + box.height - 5;
+        const newY = Math.max(0, Math.min(maxY, box.y + deltaYPct));
+        const newH = box.height + (box.y - newY);
+        const newW = Math.max(5, Math.min(100 - box.x, box.width + deltaXPct));
+        setSelectionBox({
+          x: box.x,
+          y: Math.round(newY * 10) / 10,
+          width: Math.round(newW * 10) / 10,
+          height: Math.round(newH * 10) / 10
+        });
+      } else if (mode === 'sw') {
+        const maxX = box.x + box.width - 5;
+        const newX = Math.max(0, Math.min(maxX, box.x + deltaXPct));
+        const newW = box.width + (box.x - newX);
+        const newH = Math.max(5, Math.min(100 - box.y, box.height + deltaYPct));
+        setSelectionBox({
+          x: Math.round(newX * 10) / 10,
+          y: box.y,
+          width: Math.round(newW * 10) / 10,
+          height: Math.round(newH * 10) / 10
+        });
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (selectionDragRef.current.active) {
+        selectionDragRef.current.active = false;
+        selectionDragRef.current.mode = null;
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [selectionBox]);
+
+  // Outside click listener to deselect resident photo frame (hides frame & handles, keeps photo enhancements intact)
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (selectionDragRef.current.active) return;
+      if (
+        e.target.closest('#selection-box-interactive') ||
+        e.target.closest('#selection-enhanced-photo') ||
+        e.target.closest('#idcard-tools-panel')
+      ) {
+        return;
+      }
+      setIsSelectionActive(false);
+    };
+    window.addEventListener('pointerdown', handleOutsideClick);
+    return () => window.removeEventListener('pointerdown', handleOutsideClick);
+  }, []);
 
   const handleMouseDownOnCard = (e, side) => {
     if (activeTool !== 'select' || side !== activeSide) return;
@@ -1203,6 +1350,9 @@ export default function IDCardEditorCanvas({
       setIsDrawingMarquee(false);
       if (selectionBox && (selectionBox.width < 5 || selectionBox.height < 5)) {
         setSelectionBox(null);
+        setIsSelectionActive(false);
+      } else if (selectionBox) {
+        setIsSelectionActive(true);
       }
     }
   };
@@ -1801,7 +1951,10 @@ export default function IDCardEditorCanvas({
                 {selectionBox && activeSide === 'front' && (
                   <button
                     type="button"
-                    onClick={() => setSelectionBox(null)}
+                    onClick={() => {
+                      setSelectionBox(null);
+                      setIsSelectionActive(false);
+                    }}
                     className="text-[10px] text-red-500 hover:underline font-semibold cursor-pointer"
                   >
                     Clear Box
@@ -1862,20 +2015,23 @@ export default function IDCardEditorCanvas({
                     className="w-full h-full block pointer-events-none rounded-none"
                   />
 
-                  {/* Localized Enhanced Area (Marquee) on Front */}
+                  {/* Localized Enhanced Area (Always displays custom filters) on Front */}
                   {selectionBox && activeSide === 'front' && (
                     <div
+                      id="selection-enhanced-photo"
                       style={{
                         left: `${selectionBox.x}%`,
                         top: `${selectionBox.y}%`,
                         width: `${selectionBox.width}%`,
                         height: `${selectionBox.height}%`
                       }}
-                      className="absolute border-2 border-dashed border-blue-500 rounded pointer-events-none shadow-sm z-10 overflow-hidden"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSelectionActive(true);
+                      }}
+                      className="absolute z-10 overflow-hidden cursor-pointer"
+                      title="Click to select & adjust resident photo frame"
                     >
-                      <span className="absolute top-0 left-0 bg-blue-600 text-white text-[9px] font-bold px-1 py-0.5 rounded-br">
-                        Selected
-                      </span>
                       <img
                         src={frontCropped}
                         alt="Enhanced Area"
@@ -1888,7 +2044,49 @@ export default function IDCardEditorCanvas({
                           maxWidth: 'none',
                           filter: `brightness(${adjustments?.brightness ?? 100}%) contrast(${adjustments?.contrast ?? 100}%) saturate(${adjustments?.saturation ?? 100}%)${adjustments?.beautify ? ' contrast(1.12) brightness(1.08) saturate(1.15)' : ''}${adjustments?.autoCorrect ? ' contrast(1.18) brightness(1.05)' : ''}`
                         }}
-                        className="object-fill"
+                        className="object-fill pointer-events-none"
+                      />
+                    </div>
+                  )}
+
+                  {/* Movable & Resizable Selection Frame with Corner Dot Handles on Front */}
+                  {selectionBox && isSelectionActive && activeSide === 'front' && (
+                    <div
+                      id="selection-box-interactive"
+                      style={{
+                        left: `${selectionBox.x}%`,
+                        top: `${selectionBox.y}%`,
+                        width: `${selectionBox.width}%`,
+                        height: `${selectionBox.height}%`
+                      }}
+                      onPointerDown={(e) => handleSelectionBoxPointerDown(e, 'front')}
+                      className="absolute border-2 border-dashed border-blue-500 rounded z-20 cursor-move shadow-xs select-none"
+                      title="Drag to move frame, drag corner dots to resize"
+                    >
+                      <span className="absolute top-0 left-0 bg-blue-600 text-white text-[9px] font-bold px-1 py-0.5 rounded-br pointer-events-none select-none">
+                        Selected
+                      </span>
+
+                      {/* 4 Corner Dot Handles ("bindu jaise handles") */}
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'nw', 'front')}
+                        className="absolute -top-1.5 -left-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nwse-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Top-Left"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'ne', 'front')}
+                        className="absolute -top-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nesw-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Top-Right"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'sw', 'front')}
+                        className="absolute -bottom-1.5 -left-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nesw-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Bottom-Left"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'se', 'front')}
+                        className="absolute -bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nwse-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Bottom-Right"
                       />
                     </div>
                   )}
@@ -2143,7 +2341,10 @@ export default function IDCardEditorCanvas({
                 {selectionBox && activeSide === 'back' && (
                   <button
                     type="button"
-                    onClick={() => setSelectionBox(null)}
+                    onClick={() => {
+                      setSelectionBox(null);
+                      setIsSelectionActive(false);
+                    }}
                     className="text-[10px] text-red-500 hover:underline font-semibold cursor-pointer"
                   >
                     Clear Box
@@ -2204,20 +2405,23 @@ export default function IDCardEditorCanvas({
                     className="w-full h-full block pointer-events-none rounded-none"
                   />
 
-                  {/* Localized Enhanced Area (Marquee) on Back */}
+                  {/* Localized Enhanced Area (Always displays custom filters) on Back */}
                   {selectionBox && activeSide === 'back' && (
                     <div
+                      id="selection-enhanced-photo"
                       style={{
                         left: `${selectionBox.x}%`,
                         top: `${selectionBox.y}%`,
                         width: `${selectionBox.width}%`,
                         height: `${selectionBox.height}%`
                       }}
-                      className="absolute border-2 border-dashed border-blue-500 rounded pointer-events-none shadow-sm z-10 overflow-hidden"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsSelectionActive(true);
+                      }}
+                      className="absolute z-10 overflow-hidden cursor-pointer"
+                      title="Click to select & adjust resident photo frame"
                     >
-                      <span className="absolute top-0 left-0 bg-blue-600 text-white text-[9px] font-bold px-1 py-0.5 rounded-br">
-                        Selected
-                      </span>
                       <img
                         src={backCropped}
                         alt="Enhanced Area"
@@ -2230,7 +2434,49 @@ export default function IDCardEditorCanvas({
                           maxWidth: 'none',
                           filter: `brightness(${adjustments?.brightness ?? 100}%) contrast(${adjustments?.contrast ?? 100}%) saturate(${adjustments?.saturation ?? 100}%)${adjustments?.beautify ? ' contrast(1.12) brightness(1.08) saturate(1.15)' : ''}${adjustments?.autoCorrect ? ' contrast(1.18) brightness(1.05)' : ''}`
                         }}
-                        className="object-fill"
+                        className="object-fill pointer-events-none"
+                      />
+                    </div>
+                  )}
+
+                  {/* Movable & Resizable Selection Frame with Corner Dot Handles on Back */}
+                  {selectionBox && isSelectionActive && activeSide === 'back' && (
+                    <div
+                      id="selection-box-interactive"
+                      style={{
+                        left: `${selectionBox.x}%`,
+                        top: `${selectionBox.y}%`,
+                        width: `${selectionBox.width}%`,
+                        height: `${selectionBox.height}%`
+                      }}
+                      onPointerDown={(e) => handleSelectionBoxPointerDown(e, 'back')}
+                      className="absolute border-2 border-dashed border-blue-500 rounded z-20 cursor-move shadow-xs select-none"
+                      title="Drag to move frame, drag corner dots to resize"
+                    >
+                      <span className="absolute top-0 left-0 bg-blue-600 text-white text-[9px] font-bold px-1 py-0.5 rounded-br pointer-events-none select-none">
+                        Selected
+                      </span>
+
+                      {/* 4 Corner Dot Handles ("bindu jaise handles") */}
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'nw', 'back')}
+                        className="absolute -top-1.5 -left-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nwse-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Top-Left"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'ne', 'back')}
+                        className="absolute -top-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nesw-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Top-Right"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'sw', 'back')}
+                        className="absolute -bottom-1.5 -left-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nesw-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Bottom-Left"
+                      />
+                      <div
+                        onPointerDown={(e) => handleResizeHandlePointerDown(e, 'se', 'back')}
+                        className="absolute -bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs cursor-nwse-resize z-30 transition-transform hover:scale-125"
+                        title="Resize Bottom-Right"
                       />
                     </div>
                   )}

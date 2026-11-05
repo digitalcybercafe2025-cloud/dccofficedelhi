@@ -10,7 +10,6 @@ import {
   RotateCw,
   Crop,
   Loader2,
-  Move,
   Target,
   Sparkles,
   Link2,
@@ -23,6 +22,7 @@ import { exportSinglePhoto } from '../utils/api';
 
 const PhotoEditor = forwardRef(function PhotoEditor({
   activeCustomer,
+  selectedSize,
   onUpdateCustomerPhoto,
   onRemoveBackground,
   isProcessingBg,
@@ -40,21 +40,42 @@ const PhotoEditor = forwardRef(function PhotoEditor({
   const [rotation, setRotation] = useState(0);
   const [photoPos, setPhotoPos] = useState({ x: 0, y: 0 });
 
+  const getInitialGuide = () => {
+    const wMm = parseFloat(selectedSize?.widthMm) || 35;
+    const hMm = parseFloat(selectedSize?.heightMm) || 45;
+    const ratio = wMm / hMm;
+    if (Math.abs(ratio - 1.0) < 0.05) return { x: 0, y: 0, width: 250, height: 250 };
+    if (Math.abs(ratio - (35 / 45)) < 0.05) return { x: 0, y: 0, width: 220, height: 285 };
+    if (Math.abs(ratio - (25 / 35)) < 0.05) return { x: 0, y: 0, width: 200, height: 280 };
+    if (Math.abs(ratio - (20 / 25)) < 0.05) return { x: 0, y: 0, width: 200, height: 250 };
+    return { x: 0, y: 0, width: Math.max(120, Math.min(320, Math.round(270 * ratio))), height: 270 };
+  };
+
   // Guideline layer state (well-proportioned standard passport aspect ratio)
-  const [guide, setGuide] = useState({
-    x: 0,
-    y: 0,
-    width: 220,
-    height: 285
+  const [guide, setGuide] = useState(() => {
+    const wMm = parseFloat(selectedSize?.widthMm) || 35;
+    const hMm = parseFloat(selectedSize?.heightMm) || 45;
+    const ratio = wMm / hMm;
+    if (Math.abs(ratio - 1.0) < 0.05) return { x: 0, y: 0, width: 250, height: 250 };
+    if (Math.abs(ratio - (35 / 45)) < 0.05) return { x: 0, y: 0, width: 220, height: 285 };
+    if (Math.abs(ratio - (25 / 35)) < 0.05) return { x: 0, y: 0, width: 200, height: 280 };
+    if (Math.abs(ratio - (20 / 25)) < 0.05) return { x: 0, y: 0, width: 200, height: 250 };
+    return { x: 0, y: 0, width: Math.max(120, Math.min(320, Math.round(270 * ratio))), height: 270 };
   });
 
   // Single photo export states
   const [singleUnit, setSingleUnit] = useState('px'); // 'px' | 'cm' | 'mm'
-  const [singleWidth, setSingleWidth] = useState(350);
-  const [singleHeight, setSingleHeight] = useState(450);
+  const [singleDpi, setSingleDpi] = useState(300);
+  const [singleWidth, setSingleWidth] = useState(() => {
+    const wMm = parseFloat(selectedSize?.widthMm) || 35;
+    return Math.round((wMm / 25.4) * 300); // 413 px @ 300 DPI
+  });
+  const [singleHeight, setSingleHeight] = useState(() => {
+    const hMm = parseFloat(selectedSize?.heightMm) || 45;
+    return Math.round((hMm / 25.4) * 300); // 531 px @ 300 DPI
+  });
   const [singleMaxKb, setSingleMaxKb] = useState(100);
   const [singleFormat, setSingleFormat] = useState('JPG');
-  const [singleDpi, setSingleDpi] = useState(300);
   const [isRatioLocked, setIsRatioLocked] = useState(true);
   const [isExportingSingle, setIsExportingSingle] = useState(false);
 
@@ -172,7 +193,7 @@ const PhotoEditor = forwardRef(function PhotoEditor({
         setPhotoPos({ x: 0, y: 0 });
         setZoom(0.85);
         setRotation(0);
-        setGuide({ x: 0, y: 0, width: 220, height: 285 });
+        setGuide(getInitialGuide());
         setIsDirtyCrop(false);
         setJustCropped(true);
         setTimeout(() => setJustCropped(false), 1600);
@@ -239,47 +260,52 @@ const PhotoEditor = forwardRef(function PhotoEditor({
   // Unit converter when user switches px, cm, mm
   const handleUnitChange = (newUnit) => {
     if (newUnit === singleUnit) return;
+    const wMm = parseFloat(selectedSize?.widthMm) || 35;
+    const hMm = parseFloat(selectedSize?.heightMm) || 45;
     const currentDpi = parseInt(singleDpi, 10) || 300;
-    const { width: pxW, height: pxH } = getPixelDimensions(singleWidth, singleHeight, singleUnit, currentDpi);
 
     if (newUnit === 'cm') {
-      if (singleUnit === 'px' && singleWidth === 350 && singleHeight === 450) {
-        setSingleWidth(3.5);
-        setSingleHeight(4.5);
-      } else {
-        setSingleWidth(Number(((pxW * 2.54) / currentDpi).toFixed(2)));
-        setSingleHeight(Number(((pxH * 2.54) / currentDpi).toFixed(2)));
-      }
+      setSingleWidth(Number((wMm / 10).toFixed(2)));
+      setSingleHeight(Number((hMm / 10).toFixed(2)));
     } else if (newUnit === 'mm') {
-      if (singleUnit === 'px' && singleWidth === 350 && singleHeight === 450) {
-        setSingleWidth(35);
-        setSingleHeight(45);
-      } else {
-        setSingleWidth(Number(((pxW * 25.4) / currentDpi).toFixed(1)));
-        setSingleHeight(Number(((pxH * 25.4) / currentDpi).toFixed(1)));
-      }
+      setSingleWidth(wMm);
+      setSingleHeight(hMm);
     } else {
-      // newUnit === 'px'
-      if (
-        (singleUnit === 'cm' && singleWidth === 3.5 && singleHeight === 4.5) ||
-        (singleUnit === 'mm' && singleWidth === 35 && singleHeight === 45)
-      ) {
-        setSingleWidth(350);
-        setSingleHeight(450);
-      } else {
-        setSingleWidth(pxW);
-        setSingleHeight(pxH);
-      }
+      // 'px'
+      setSingleWidth(Math.round((wMm / 25.4) * currentDpi));
+      setSingleHeight(Math.round((hMm / 25.4) * currentDpi));
     }
     setSingleUnit(newUnit);
   };
+
+  // Synchronize guideline dimensions and bottom W/H inputs when selectedSize or singleDpi changes
+  useEffect(() => {
+    setGuide(getInitialGuide());
+
+    const wMm = parseFloat(selectedSize?.widthMm) || 35;
+    const hMm = parseFloat(selectedSize?.heightMm) || 45;
+    const currentDpi = parseInt(singleDpi, 10) || 300;
+
+    if (singleUnit === 'cm') {
+      setSingleWidth(Number((wMm / 10).toFixed(2)));
+      setSingleHeight(Number((hMm / 10).toFixed(2)));
+    } else if (singleUnit === 'mm') {
+      setSingleWidth(wMm);
+      setSingleHeight(hMm);
+    } else {
+      // 'px'
+      setSingleWidth(Math.round((wMm / 25.4) * currentDpi));
+      setSingleHeight(Math.round((hMm / 25.4) * currentDpi));
+    }
+    setIsDirtyCrop(true);
+  }, [selectedSize?.id, selectedSize?.widthMm, selectedSize?.heightMm, singleDpi]);
 
   // Sync and reset view whenever active customer changes
   useEffect(() => {
     setZoom(0.85);
     setRotation(0);
     setPhotoPos({ x: 0, y: 0 });
-    setGuide({ x: 0, y: 0, width: 220, height: 285 });
+    setGuide(getInitialGuide());
     setIsDirtyCrop(true);
   }, [activeCustomer?.id]);
 
@@ -287,13 +313,14 @@ const PhotoEditor = forwardRef(function PhotoEditor({
     const val = e.target.value;
     setSingleWidth(val);
     const num = parseFloat(val);
+    const currentRatio = (selectedSize?.widthMm || 35) / (selectedSize?.heightMm || 45);
     if (isRatioLocked && !isNaN(num) && num > 0) {
       if (singleUnit === 'px') {
-        setSingleHeight(Math.round((num * 450) / 350));
+        setSingleHeight(Math.round(num / currentRatio));
       } else if (singleUnit === 'cm') {
-        setSingleHeight(Number((num * (4.5 / 3.5)).toFixed(2)));
+        setSingleHeight(Number((num / currentRatio).toFixed(2)));
       } else if (singleUnit === 'mm') {
-        setSingleHeight(Number((num * (45 / 35)).toFixed(1)));
+        setSingleHeight(Number((num / currentRatio).toFixed(1)));
       }
     }
   };
@@ -302,13 +329,14 @@ const PhotoEditor = forwardRef(function PhotoEditor({
     const val = e.target.value;
     setSingleHeight(val);
     const num = parseFloat(val);
+    const currentRatio = (selectedSize?.widthMm || 35) / (selectedSize?.heightMm || 45);
     if (isRatioLocked && !isNaN(num) && num > 0) {
       if (singleUnit === 'px') {
-        setSingleWidth(Math.round((num * 350) / 450));
+        setSingleWidth(Math.round(num * currentRatio));
       } else if (singleUnit === 'cm') {
-        setSingleWidth(Number((num * (3.5 / 4.5)).toFixed(2)));
+        setSingleWidth(Number((num * currentRatio).toFixed(2)));
       } else if (singleUnit === 'mm') {
-        setSingleWidth(Number((num * (35 / 45)).toFixed(1)));
+        setSingleWidth(Number((num * currentRatio).toFixed(1)));
       }
     }
   };
@@ -438,10 +466,19 @@ const PhotoEditor = forwardRef(function PhotoEditor({
       let newX = initGuide.x;
       let newY = initGuide.y;
 
-      if (handle.includes('e')) newW = Math.max(140, Math.min(310, initGuide.width + dx * 2));
-      if (handle.includes('w')) newW = Math.max(140, Math.min(310, initGuide.width - dx * 2));
-      if (handle.includes('s')) newH = Math.max(180, Math.min(360, initGuide.height + dy * 2));
-      if (handle.includes('n')) newH = Math.max(180, Math.min(360, initGuide.height - dy * 2));
+      if (handle.includes('e')) newW = Math.max(120, Math.min(340, initGuide.width + dx * 2));
+      if (handle.includes('w')) newW = Math.max(120, Math.min(340, initGuide.width - dx * 2));
+      if (handle.includes('s')) newH = Math.max(120, Math.min(360, initGuide.height + dy * 2));
+      if (handle.includes('n')) newH = Math.max(120, Math.min(360, initGuide.height - dy * 2));
+
+      if (isRatioLocked) {
+        const targetRatio = (selectedSize?.widthMm || 35) / (selectedSize?.heightMm || 45);
+        if (handle.includes('e') || handle.includes('w')) {
+          newH = Math.round(newW / targetRatio);
+        } else {
+          newW = Math.round(newH * targetRatio);
+        }
+      }
 
       setGuide({
         x: newX,
@@ -476,7 +513,7 @@ const PhotoEditor = forwardRef(function PhotoEditor({
     setZoom(0.85);
     setRotation(0);
     setPhotoPos({ x: 0, y: 0 });
-    setGuide({ x: 0, y: 0, width: 220, height: 285 });
+    setGuide(getInitialGuide());
   };
   const handleRotate = () => {
     setIsDirtyCrop(true);
@@ -517,32 +554,6 @@ const PhotoEditor = forwardRef(function PhotoEditor({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Active Layer Indicator */}
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold">
-            <button
-              onClick={() => setActiveLayer('photo')}
-              className={`px-2 py-0.5 rounded-md flex items-center gap-1 transition-all ${
-                activeLayer === 'photo'
-                  ? 'bg-white text-blue-600 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Move className="w-3 h-3" />
-              <span>Photo</span>
-            </button>
-            <button
-              onClick={() => setActiveLayer('guide')}
-              className={`px-2 py-0.5 rounded-md flex items-center gap-1 transition-all ${
-                activeLayer === 'guide'
-                  ? 'bg-white text-indigo-600 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Target className="w-3 h-3" />
-              <span>Guideline</span>
-            </button>
-          </div>
-
           <input
             type="file"
             ref={fileInputRef}

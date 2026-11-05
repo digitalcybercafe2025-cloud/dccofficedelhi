@@ -9,7 +9,7 @@ export default function IDCardTypeSelector({ selectedType, onSelectType }) {
     { id: 'ration', label: 'Ration Card' },
     { id: 'voter', label: 'Voter ID Card' },
     { id: 'other', label: 'Other ID Card' },
-    { id: 'special', label: 'Special Card' }
+    { id: 'special', label: 'Special Card', badge: 'New ✨' }
   ];
 
   return (
@@ -26,7 +26,7 @@ export default function IDCardTypeSelector({ selectedType, onSelectType }) {
               key={type.id}
               type="button"
               onClick={() => onSelectType(type.id)}
-              className={`p-2 text-xs font-semibold rounded-md border text-center transition-all cursor-pointer select-none ${
+              className={`relative p-2 text-xs font-semibold rounded-md border text-center transition-all cursor-pointer select-none ${
                 isLastOdd ? 'col-span-2' : ''
               } ${
                 isSelected
@@ -34,6 +34,11 @@ export default function IDCardTypeSelector({ selectedType, onSelectType }) {
                   : 'border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
               }`}
             >
+              {type.badge && (
+                <span className="absolute -top-2 right-1 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-xs animate-pulse">
+                  {type.badge}
+                </span>
+              )}
               {type.label}
             </button>
           );

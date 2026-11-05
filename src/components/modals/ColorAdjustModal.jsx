@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Sun, Contrast, Sparkles, RefreshCw, Loader2 } from 'lucide-react';
+import { X, Sun, Contrast, Sparkles, RefreshCw, Loader2, Move } from 'lucide-react';
 import { adjustImage, removeBackground } from '../../utils/api';
+import { useDraggableDialog } from '../../utils/useDraggableDialog';
 
 const BG_COLORS = [
   { name: 'Passport Blue', hex: '#2b7fff' },
@@ -17,6 +18,8 @@ export default function ColorAdjustModal({
   activeCustomer,
   onUpdateImage
 }) {
+  const { position, dialogRef, handleMouseDown } = useDraggableDialog('modal_pos_color_adjust');
+
   const [brightness, setBrightness] = useState(1.0);
   const [contrast, setContrast] = useState(1.0);
   const [sharpness, setSharpness] = useState(1.0);
@@ -65,17 +68,28 @@ export default function ColorAdjustModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in duration-150">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <div>
-            <h3 className="text-base font-bold text-slate-800">Color & Retouch Adjustments</h3>
-            <p className="text-xs text-slate-500">Fast photo enhancement for clear printing</p>
+    <div className={`fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-2xs p-4 ${position ? 'pointer-events-none' : 'flex items-center justify-center'}`}>
+      <div
+        ref={dialogRef}
+        style={position ? { position: 'fixed', left: `${position.x}px`, top: `${position.y}px`, margin: 0 } : {}}
+        className="pointer-events-auto bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in duration-150"
+      >
+        {/* Header - Draggable with position memory */}
+        <div
+          onMouseDown={handleMouseDown}
+          className="flex items-center justify-between px-5 py-4 border-b border-slate-100 cursor-grab active:cursor-grabbing select-none bg-slate-50/60"
+          title="Drag header to move dialog"
+        >
+          <div className="flex items-center gap-2">
+            <Move className="w-3.5 h-3.5 text-slate-400" />
+            <div>
+              <h3 className="text-base font-bold text-slate-800">Color & Retouch Adjustments</h3>
+              <p className="text-xs text-slate-500">Fast photo enhancement for clear printing</p>
+            </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

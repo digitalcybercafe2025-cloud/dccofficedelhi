@@ -11,8 +11,10 @@ const os = require('os');
 // Replace the placeholder SUPABASE_URL and SUPABASE_ANON_KEY with your free project credentials.
 // You can get them for free at https://supabase.com
 // ============================================================================
-const SUPABASE_URL = process.env.SUPABASE_URL || 'https://your-project-id.supabase.co';
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'your-anon-public-key-here';
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://yjcexuoriwevasjixwkh.supabase.co';
+const SUPABASE_ANON_KEY =
+  process.env.SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqY2V4dW9yaXdldmFzaml4d2toIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI0OTg4NjMsImV4cCI6MjEwODA3NDg2M30.8zvIOP2m3_gOB8Jd5hDjY_jnNjihEBOB5uOSHuLKcVw';
 
 let supabaseClient = null;
 
