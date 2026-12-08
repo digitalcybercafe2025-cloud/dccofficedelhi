@@ -117,7 +117,7 @@ def get_isnet_model_path():
     return None
 
 def remove_background_direct_isnet(pil_img):
-    """Pure ONNXRuntime IS-Net background removal with 100% remove.bg precision, hair strand preservation, and zero network delay"""
+    """Pure ONNXRuntime IS-Net background removal with studio-grade torso preservation, shadow-halo suppression, and edge color decontamination"""
     global _ort_isnet_session
     model_p = get_isnet_model_path()
     if not model_p:
@@ -131,8 +131,12 @@ def remove_background_direct_isnet(pil_img):
         _ort_isnet_session = ort.InferenceSession(model_p, sess_options=sess_opts, providers=['CPUExecutionProvider'])
         print(f"[Direct IS-Net] Initialized offline neural session from {model_p}")
 
+    rgb_img = pil_img.convert('RGB')
+    orig_w, orig_h = rgb_img.size
+    bgr = cv2.cvtColor(np.array(rgb_img), cv2.COLOR_RGB2BGR)
+
     # Standard IS-Net 1024x1024 normalized tensor
-    im = pil_img.convert('RGB').resize((1024, 1024), Image.Resampling.LANCZOS)
+    im = rgb_img.resize((1024, 1024), Image.Resampling.LANCZOS)
     im_ary = np.array(im, dtype=np.float32) / 255.0
     im_ary = (im_ary - 0.5) / 1.0
     im_ary = im_ary.transpose((2, 0, 1))
@@ -145,11 +149,93 @@ def remove_background_direct_isnet(pil_img):
     p_min = float(np.min(pred))
     p_max = float(np.max(pred))
     pred = (pred - p_min) / (p_max - p_min + 1e-8)
-    mask = Image.fromarray((np.squeeze(pred) * 255).astype('uint8'), mode='L').resize(pil_img.size, Image.Resampling.LANCZOS)
+    alpha = cv2.resize(np.squeeze(pred).astype(np.float32), (orig_w, orig_h), interpolation=cv2.INTER_CUBIC)
+    alpha = np.clip(alpha, 0.0, 1.0)
 
-    cutout = pil_img.convert('RGBA')
-    cutout.putalpha(mask)
-    return cutout
+    # Portrait-aware refinement: recover cut-off clothing/sleeves & strip wall shadow halos around hair
+    try:
+        top_h = max(10, int(orig_h * 0.12))
+        side_w = max(10, int(orig_w * 0.15))
+        corner_mask = np.zeros((orig_h, orig_w), dtype=bool)
+        corner_mask[:top_h, :side_w] = True
+        corner_mask[:top_h, -side_w:] = True
+        corner_mask &= (alpha < 0.15)
+
+        if np.count_nonzero(corner_mask) > 50:
+            bg_lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+            corner_vals = bg_lab[corner_mask]
+            bg_color_lab = np.median(corner_vals, axis=0)
+            # Only apply background-color-guided refinement when corners represent a reasonably uniform studio/wall backdrop
+            corner_std = float(np.mean(np.std(corner_vals, axis=0)))
+            if corner_std < 28.0:
+                dist_lab = np.linalg.norm(bg_lab - bg_color_lab, axis=2)
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+                faces = face_cascade.detectMultiScale(gray, 1.1, 4, minSize=(40, 40))
+
+                if len(faces) > 0:
+                    fx, fy, fw, fh = max(faces, key=lambda f: f[2] * f[3])
+                    torso_top = min(orig_h - 1, fy + int(fh * 1.1))
+                    torso_region = np.zeros((orig_h, orig_w), dtype=bool)
+                    torso_region[torso_top:, :] = True
+
+                    # 1. GrabCut torso/sleeve recovery for light/colored shirts against warm walls
+                    gc_mask = np.where(
+                        alpha > 0.85, cv2.GC_FGD,
+                        np.where(alpha < 0.10, cv2.GC_BGD, cv2.GC_PR_BGD)
+                    ).astype('uint8')
+                    gc_mask[torso_region & (dist_lab > 20.0) & (gc_mask != cv2.GC_FGD)] = cv2.GC_PR_FGD
+
+                    if np.any(gc_mask == cv2.GC_FGD) and np.any(gc_mask == cv2.GC_BGD):
+                        bgdModel = np.zeros((1, 65), np.float64)
+                        fgdModel = np.zeros((1, 65), np.float64)
+                        scale = min(1.0, 480.0 / max(orig_w, orig_h))
+                        sw, sh = max(32, int(orig_w * scale)), max(32, int(orig_h * scale))
+                        bgr_s = cv2.resize(bgr, (sw, sh), interpolation=cv2.INTER_AREA)
+                        gc_s = cv2.resize(gc_mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
+                        cv2.grabCut(bgr_s, gc_s, None, bgdModel, fgdModel, 3, cv2.GC_INIT_WITH_MASK)
+                        fg_gc = np.where((gc_s == cv2.GC_FGD) | (gc_s == cv2.GC_PR_FGD), 1.0, 0.0).astype(np.float32)
+                        fg_gc = cv2.resize(fg_gc, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+                        alpha[torso_top:, :] = np.maximum(alpha[torso_top:, :], fg_gc[torso_top:, :])
+
+                    # 2. Strip wall-shadow halo in the outer boundary around hair/head
+                    head_region = np.zeros((orig_h, orig_w), dtype=bool)
+                    head_region[:torso_top, :] = True
+                    fg_bin = (alpha > 0.35).astype(np.uint8)
+                    dist_from_bg = cv2.distanceTransform(fg_bin, cv2.DIST_L2, 5)
+                    rim_px = max(8, int(fw * 0.09))
+                    outer_rim = head_region & (dist_from_bg <= rim_px) & (alpha > 0.02)
+                    chroma_dist = np.linalg.norm(bg_lab[:, :, 1:] - bg_color_lab[1:], axis=2)
+                    l_diff = np.abs(bg_lab[:, :, 0] - bg_color_lab[0])
+                    is_wall_shadow = outer_rim & (chroma_dist < 14.0) & (l_diff < 55.0)
+                    alpha[is_wall_shadow] = 0.0
+    except Exception as ref_err:
+        print(f"[Direct IS-Net] Portrait refinement notice: {ref_err}")
+
+    # Smoothstep threshold to eliminate faint background haze while keeping smooth anti-aliased edges
+    low, high = 0.50, 0.88
+    alpha_clean = np.clip((alpha - low) / (high - low), 0.0, 1.0)
+    alpha_clean = alpha_clean * alpha_clean * (3.0 - 2.0 * alpha_clean)
+    alpha_clean = cv2.GaussianBlur(alpha_clean, (3, 3), 0)
+
+    # Foreground Color Decontamination on semi-transparent edge band (prevents grey/brown halo on blue/white BG)
+    solid_fg = (alpha_clean >= 0.88).astype(np.uint8)
+    bgr_f = bgr.astype(np.float32)
+    if np.any(solid_fg):
+        k = 9
+        fg_weight = cv2.GaussianBlur(solid_fg.astype(np.float32), (k, k), 0)
+        fg_sum = cv2.GaussianBlur(bgr_f * solid_fg[:, :, None], (k, k), 0)
+        fg_extrap = np.where(fg_weight[:, :, None] > 1e-4, fg_sum / np.maximum(fg_weight[:, :, None], 1e-4), bgr_f)
+        edge_band = (alpha_clean > 0.01) & (alpha_clean < 0.88)
+        bgr_f[edge_band] = fg_extrap[edge_band]
+
+    rgba = np.dstack([
+        np.clip(bgr_f[:, :, 2], 0, 255).astype(np.uint8),
+        np.clip(bgr_f[:, :, 1], 0, 255).astype(np.uint8),
+        np.clip(bgr_f[:, :, 0], 0, 255).astype(np.uint8),
+        np.clip(alpha_clean * 255.0, 0, 255).astype(np.uint8)
+    ])
+    return Image.fromarray(rgba, mode='RGBA')
 
 # Native Windows Print Spooler Integration (pywin32)
 try:

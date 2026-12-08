@@ -7,6 +7,7 @@ const licenseManager = require('./licenseManager');
 const cloudTracker = require('./cloudTracker');
 const supabaseLicensing = require('./supabaseLicensing');
 const { autoUpdater } = require('electron-updater');
+const { startMobileCaptureServer, stopMobileCaptureServer } = require('./mobileCaptureServer');
 
 // Disable GPU disk cache to prevent Windows cache lock issues
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
@@ -755,4 +756,22 @@ ipcMain.handle('install-update', () => {
   } catch (err) {
     return { success: false, error: err.message };
   }
+});
+
+// Local Wi-Fi Mobile Camera Capture IPC Handlers
+ipcMain.handle('start-mobile-capture', async () => {
+  return await startMobileCaptureServer((payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mobile-photo-received', payload);
+    }
+  });
+});
+
+ipcMain.handle('stop-mobile-capture', () => {
+  stopMobileCaptureServer();
+  return { success: true };
+});
+
+app.on('before-quit', () => {
+  stopMobileCaptureServer();
 });

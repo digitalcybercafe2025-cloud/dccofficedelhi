@@ -64,6 +64,7 @@
       "licenseManager.js",
       "supabaseLicensing.js",
       "cloudTracker.js",
+      "mobileCaptureServer.js",
       ".env",
       "package.json",
       "build/icon.ico",

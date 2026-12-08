@@ -35,7 +35,14 @@ const apiElectronAPI = {
     ipcRenderer.on('ota-status-update', handler);
     return () => ipcRenderer.removeListener('ota-status-update', handler);
   },
-  openExternal: (url) => ipcRenderer.invoke('open-external', url)
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  startMobileCapture: () => ipcRenderer.invoke('start-mobile-capture'),
+  stopMobileCapture: () => ipcRenderer.invoke('stop-mobile-capture'),
+  onMobilePhotoReceived: (callback) => {
+    const handler = (event, data) => callback(data);
+    ipcRenderer.on('mobile-photo-received', handler);
+    return () => ipcRenderer.removeListener('mobile-photo-received', handler);
+  }
 };
 
 if (process.contextIsolated) {

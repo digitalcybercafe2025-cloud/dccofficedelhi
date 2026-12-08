@@ -273,23 +273,29 @@ export default function App() {
 
   const handleAddCustomer = (imageDataUrl) => {
     const uniqueId = `cust_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const nextCodeNum = customers.length + 1;
-    const defaultImg =
-      typeof imageDataUrl === 'string' && imageDataUrl
-        ? imageDataUrl
-        : INITIAL_CUSTOMERS[(nextCodeNum - 1) % INITIAL_CUSTOMERS.length]?.image || INITIAL_CUSTOMERS[0].image;
-    const newCustomer = {
-      id: uniqueId,
-      code: `C${nextCodeNum}`,
-      name: `Customer ${nextCodeNum}`,
-      copies: 6,
-      image: defaultImg
-    };
-    setCustomers((prev) => [...prev, newCustomer]);
+    let resolvedImg = typeof imageDataUrl === 'string' && imageDataUrl ? imageDataUrl : '';
+
+    setCustomers((prev) => {
+      const nextCodeNum = prev.length + 1;
+      const defaultImg =
+        resolvedImg ||
+        INITIAL_CUSTOMERS[(nextCodeNum - 1) % INITIAL_CUSTOMERS.length]?.image ||
+        INITIAL_CUSTOMERS[0].image;
+      resolvedImg = defaultImg;
+      const newCustomer = {
+        id: uniqueId,
+        code: `C${nextCodeNum}`,
+        name: `Customer ${nextCodeNum}`,
+        copies: 6,
+        image: defaultImg
+      };
+      return [...prev, newCustomer];
+    });
+
     // Exclusively activate the new customer
     setActiveCustomerId(uniqueId);
     setCopies(6);
-    setHistory([defaultImg]);
+    setHistory(resolvedImg ? [resolvedImg] : []);
     setHistoryIndex(0);
   };
 
