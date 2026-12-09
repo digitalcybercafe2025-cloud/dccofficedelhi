@@ -26,10 +26,15 @@ import {
   Sparkles,
   ArrowUp,
   ArrowDown,
-  Minus
+  Minus,
+  Lock,
+  Unlock,
+  Undo2,
+  Redo2
 } from 'lucide-react';
 import PerspectiveCropModal from '../modals/PerspectiveCropModal';
-import { exportSpecialCardSheet, autoDeskewIDCard, autoCropDocument, convertPdfToImage, compileDocumentPdf } from '../../utils/api';
+import PdfPasswordModal from '../modals/PdfPasswordModal';
+import { exportSpecialCardSheet, autoDeskewIDCard, autoCropDocument, autoCropIDCard, convertPdfToImage, compileDocumentPdf } from '../../utils/api';
 import { renderAllPdfPages } from '../../utils/pdfHelper';
 
 export default function SpecialCardStudio({
@@ -67,22 +72,103 @@ export default function SpecialCardStudio({
     return readFileAsDataUrl(blob);
   };
 
-  // --- Cards Mode State (Starts completely empty) ---
+  // --- Photo Album (Cards) Mode State (Starts completely empty) ---
   const [cardsList, setCardsList] = useState([]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
   const [activeSide, setActiveSide] = useState('front'); // 'front' or 'back' container selection
   const [dragOverSide, setDragOverSide] = useState(null); // 'front' | 'back' | null for drag-drop visual cues
-  const [gridMode, setGridMode] = useState('4'); // '2', '4', '6', 'auto', 'custom'
+  const [gridMode, setGridMode] = useState('default'); // 'default' (5x2 = 10), '2', '4', '6', '8', 'custom'
   const [cardScale, setCardScale] = useState(100);
   const [marginX, setMarginX] = useState(16);
-  const [marginY, setMarginY] = useState(24);
-  const [cardGap, setCardGap] = useState(1); // Default B-Gap = 1 (~1px default padding)
+  const [marginY, setMarginY] = useState(16);
+  const [cardGap, setCardGap] = useState(4); // Default B-Gap = 4px
   const [cardZoom, setCardZoom] = useState(100); // Zooms entire A4 sheet (default 100%)
+  const [cornerRadius, setCornerRadius] = useState(4); // Card corner radius in px (0 = sharp, up to 24px)
   const [printQueue, setPrintQueue] = useState([]);
+  const historyRef = useRef({ list: [[]], index: 0 });
+  const [historyMeta, setHistoryMeta] = useState({ index: 0, length: 1 });
+  const [selectedPrintIds, setSelectedPrintIds] = useState([]);
+  const [hoverSlotIndex, setHoverSlotIndex] = useState(null);
 
-  // Custom Grid rows/cols for custom layout
-  const [customRows, setCustomRows] = useState(2);
+  // Photo-Selective vs Full-Card Adjustment State (Exact Aadhaar Card Parity)
+  const [photoBox, setPhotoBox] = useState({ x: 6.6, y: 17, width: 20, height: 38 });
+  const [isPhotoSelected, setIsPhotoSelected] = useState(false);
+  const [photoBoxSide, setPhotoBoxSide] = useState('front');
+  const photoBoxActionRef = useRef(null);
+
+  // Custom Grid & Card Sizing (Pre-filled with standard CR80 ID card dimensions)
+  const [customCardWidth, setCustomCardWidth] = useState(85.6);
+  const [customCardHeight, setCustomCardHeight] = useState(54);
+  const [customCardsPerPage, setCustomCardsPerPage] = useState(10);
+  const [customRows, setCustomRows] = useState(5);
   const [customCols, setCustomCols] = useState(2);
+
+  // Interactive A4 Sheet Pointer State (Drag & Drop + 360° Rotation)
+  const a4SheetRef = useRef(null);
+  const slotRefs = useRef([]);
+  const pointerActionRef = useRef(null);
+  const printQueueRef = useRef(printQueue);
+  useEffect(() => {
+    printQueueRef.current = printQueue;
+  }, [printQueue]);
+
+  const commitPrintQueue = (nextQueueOrUpdater) => {
+    const prev = printQueueRef.current;
+    const next = typeof nextQueueOrUpdater === 'function' ? nextQueueOrUpdater(prev) : nextQueueOrUpdater;
+    const hist = historyRef.current;
+    const sliced = hist.list.slice(0, hist.index + 1);
+    const updatedList = [...sliced, next].slice(-40);
+    const nextIndex = updatedList.length - 1;
+    historyRef.current = { list: updatedList, index: nextIndex };
+    printQueueRef.current = next;
+    setPrintQueue(next);
+    setHistoryMeta({ index: nextIndex, length: updatedList.length });
+  };
+
+  const handleUndoPrint = () => {
+    const hist = historyRef.current;
+    if (hist.index <= 0) return;
+    const newIdx = hist.index - 1;
+    const targetQueue = hist.list[newIdx] || [];
+    historyRef.current = { ...hist, index: newIdx };
+    printQueueRef.current = targetQueue;
+    setPrintQueue(targetQueue);
+    setHistoryMeta({ index: newIdx, length: hist.list.length });
+    setSelectedPrintIds([]);
+  };
+
+  const handleRedoPrint = () => {
+    const hist = historyRef.current;
+    if (hist.index >= hist.list.length - 1) return;
+    const newIdx = hist.index + 1;
+    const targetQueue = hist.list[newIdx] || [];
+    historyRef.current = { ...hist, index: newIdx };
+    printQueueRef.current = targetQueue;
+    setPrintQueue(targetQueue);
+    setHistoryMeta({ index: newIdx, length: hist.list.length });
+    setSelectedPrintIds([]);
+  };
+
+  // Keyboard Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z) for Photo Album Print Sheet
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (activeMode !== 'cards') return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndoPrint();
+      } else if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        e.preventDefault();
+        handleRedoPrint();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMode]);
 
   // 4-Point Free Perspective Crop Modal State (Cards & Docs mode)
   const [perspectiveModalState, setPerspectiveModalState] = useState({
@@ -90,7 +176,17 @@ export default function SpecialCardStudio({
     imageSrc: null,
     targetSide: 'front', // 'front' | 'back' | 'doc'
     preset: 'card', // 'card' | 'a4' | 'auto'
-    title: 'Manual Crop • Special Card • Front Side'
+    title: 'Manual Crop • Photo Album • Front Side'
+  });
+
+  // PDF Password Modal State (for Aadhaar / PAN / e-ID password-protected PDFs)
+  const [pdfPasswordState, setPdfPasswordState] = useState({
+    isOpen: false,
+    fileName: '',
+    dataUrl: null,
+    targetSide: 'front',
+    errorMessage: '',
+    isSubmitting: false
   });
 
   const fileInputRef = useRef(null);
@@ -117,41 +213,110 @@ export default function SpecialCardStudio({
   const selectedCardsCount = cardsList.filter(c => c.selected).length;
   const selectedPagesCount = docPages.filter(p => p.selected).length;
 
-  // Auto-deskew, detect 4 corners, rectify perspective, and assign to Front or Back frame
-  const processAndAssignSideImage = async (fileOrUrl, targetSide, cardName = '') => {
-    if (!fileOrUrl) return;
+  // Fallback strict coordinate crop for A4 portrait dual-card sheets (Aadhaar / PAN / Voter / Ayushman)
+  const enforceStrictDualCardCrop = (srcUrl, targetSide) => {
+    return new Promise((resolve) => {
+      if (!srcUrl) return resolve({ isDualCard: false, cropped: srcUrl });
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const W = img.naturalWidth || img.width;
+        const H = img.naturalHeight || img.height;
+        const isPortraitA4 = H / W > 1.15;
+        if (!isPortraitA4) {
+          return resolve({ isDualCard: false, cropped: srcUrl });
+        }
+
+        // Standard Aadhaar Dual Cuttable Strip (Left = Front, Right = Back)
+        const frontBox = {
+          x: Math.round(W * 0.072),
+          y: Math.round(H * 0.722),
+          width: Math.round(W * 0.428),
+          height: Math.round(H * 0.212)
+        };
+        const backBox = {
+          x: Math.round(W * 0.500),
+          y: Math.round(H * 0.722),
+          width: Math.round(W * 0.428),
+          height: Math.round(H * 0.212)
+        };
+
+        const cropToCanvas = (box) => {
+          const scaleFactor = 3;
+          const c = document.createElement('canvas');
+          c.width = Math.round(box.width * scaleFactor);
+          c.height = Math.round(box.height * scaleFactor);
+          const ctx = c.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.scale(scaleFactor, scaleFactor);
+          ctx.drawImage(img, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
+          return c.toDataURL('image/png');
+        };
+
+        const frontCropped = cropToCanvas(frontBox);
+        const backCropped = cropToCanvas(backBox);
+        resolve({
+          isDualCard: true,
+          front: frontCropped,
+          back: backCropped,
+          cropped: targetSide === 'front' ? frontCropped : backCropped
+        });
+      };
+      img.onerror = () => resolve({ isDualCard: false, cropped: srcUrl });
+      img.src = srcUrl;
+    });
+  };
+
+  // Auto-crop dual-sided ID cards (Aadhaar/PAN/Voter/etc.) or deskew single card into Front/Back frames
+  const processExtractedCardImage = async (imageDataUrl, targetSide, cardName = '') => {
     setIsDeskewing(targetSide);
     setActiveSide(targetSide);
-    showNotification(`Auto-detecting card corners & straightening ${targetSide === 'front' ? 'Front Side' : 'Back Side'}...`);
+    showNotification('Detecting card bounds & auto-cropping Front / Back...');
 
-    let rawDataUrl = '';
-    try {
-      if (fileOrUrl instanceof File || fileOrUrl instanceof Blob) {
-        rawDataUrl = await readFileAsDataUrl(fileOrUrl);
-      } else if (typeof fileOrUrl === 'string') {
-        rawDataUrl = await urlToDataUrl(fileOrUrl);
-      }
-    } catch (err) {
-      console.error('Failed reading image:', err);
-      setIsDeskewing(null);
-      showNotification('Could not read image file.');
-      return;
-    }
+    let frontImg = null;
+    let backImg = null;
+    let singleImg = imageDataUrl;
+    let isDual = false;
 
-    let finalImage = rawDataUrl;
     try {
-      const res = await autoDeskewIDCard(rawDataUrl);
-      if (res && res.success && (res.dataUrl || res.image)) {
-        finalImage = res.dataUrl || res.image;
-        if (res.detected) {
-          showNotification('✨ Corners auto-detected & straightened to card frame!');
+      const cropRes = await autoCropIDCard(imageDataUrl, targetSide, 'aadhaar');
+      if (cropRes && cropRes.isDualCard && cropRes.front?.croppedImage && cropRes.back?.croppedImage) {
+        isDual = true;
+        frontImg = cropRes.front.croppedImage;
+        backImg = cropRes.back.croppedImage;
+        const pBox = cropRes?.front?.photoBox || cropRes?.photoBox;
+        if (pBox) setPhotoBox(pBox);
+        showNotification('✨ Auto-cropped Front & Back sides from document!');
+      } else if (cropRes && cropRes.detected && cropRes.croppedImage) {
+        singleImg = cropRes.croppedImage;
+        showNotification('✨ Card auto-cropped & straightened!');
+      } else {
+        const strictRes = await enforceStrictDualCardCrop(imageDataUrl, targetSide);
+        if (strictRes.isDualCard) {
+          isDual = true;
+          frontImg = strictRes.front;
+          backImg = strictRes.back;
+          showNotification('✨ Auto-cropped Front & Back sides!');
         } else {
-          showNotification('Straightened & fitted to card frame!');
+          const deskewRes = await autoDeskewIDCard(imageDataUrl);
+          if (deskewRes && deskewRes.success && (deskewRes.dataUrl || deskewRes.image)) {
+            singleImg = deskewRes.dataUrl || deskewRes.image;
+          }
+          showNotification('Loaded image into card frame.');
         }
       }
     } catch (err) {
-      console.warn('Auto deskew fallback to original image:', err);
-      showNotification('Loaded image into card frame.');
+      console.warn('Auto-crop fallback:', err);
+      const strictRes = await enforceStrictDualCardCrop(imageDataUrl, targetSide);
+      if (strictRes.isDualCard) {
+        isDual = true;
+        frontImg = strictRes.front;
+        backImg = strictRes.back;
+        showNotification('✨ Auto-cropped Front & Back sides!');
+      } else {
+        showNotification('Loaded image into card frame.');
+      }
     } finally {
       setIsDeskewing(null);
     }
@@ -160,12 +325,12 @@ export default function SpecialCardStudio({
       if (prevCards.length === 0 || activeCardIndex < 0 || activeCardIndex >= prevCards.length) {
         const newCard = {
           id: `card_${Date.now()}`,
-          name: cardName || (targetSide === 'front' ? 'Card Front' : 'Card Back'),
+          name: cardName || 'Photo Album Card',
           type: 'custom',
-          front: targetSide === 'front' ? finalImage : null,
-          frontRaw: targetSide === 'front' ? rawDataUrl : null,
-          back: targetSide === 'back' ? finalImage : null,
-          backRaw: targetSide === 'back' ? rawDataUrl : null,
+          front: isDual ? frontImg : (targetSide === 'front' ? singleImg : null),
+          frontRaw: isDual || targetSide === 'front' ? imageDataUrl : null,
+          back: isDual ? backImg : (targetSide === 'back' ? singleImg : null),
+          backRaw: isDual || targetSide === 'back' ? imageDataUrl : null,
           selected: true
         };
         setActiveCardIndex(0);
@@ -173,12 +338,17 @@ export default function SpecialCardStudio({
       } else {
         const updated = [...prevCards];
         const current = { ...updated[activeCardIndex] };
-        if (targetSide === 'front') {
-          current.front = finalImage;
-          current.frontRaw = rawDataUrl;
+        if (isDual) {
+          current.front = frontImg;
+          current.frontRaw = imageDataUrl;
+          current.back = backImg;
+          current.backRaw = imageDataUrl;
+        } else if (targetSide === 'front') {
+          current.front = singleImg;
+          current.frontRaw = imageDataUrl;
         } else {
-          current.back = finalImage;
-          current.backRaw = rawDataUrl;
+          current.back = singleImg;
+          current.backRaw = imageDataUrl;
         }
         if (cardName && (!current.name || current.name.startsWith('Card '))) {
           current.name = cardName;
@@ -186,6 +356,208 @@ export default function SpecialCardStudio({
         updated[activeCardIndex] = current;
         return updated;
       }
+    });
+  };
+
+  // Handle File / PDF / Image upload or drop for Photo Album Front & Back frames
+  const processAndAssignSideImage = async (fileOrUrl, targetSide, cardName = '') => {
+    if (!fileOrUrl) return;
+    setIsDeskewing(targetSide);
+    setActiveSide(targetSide);
+
+    let rawDataUrl = '';
+    const isPdfFile =
+      (fileOrUrl instanceof File &&
+        (fileOrUrl.type === 'application/pdf' || fileOrUrl.name?.toLowerCase().endsWith('.pdf')));
+
+    try {
+      if (fileOrUrl instanceof File || fileOrUrl instanceof Blob) {
+        rawDataUrl = await readFileAsDataUrl(fileOrUrl);
+      } else if (typeof fileOrUrl === 'string') {
+        rawDataUrl = await urlToDataUrl(fileOrUrl);
+      }
+    } catch (err) {
+      console.error('Failed reading file:', err);
+      setIsDeskewing(null);
+      showNotification('Could not read file.');
+      return;
+    }
+
+    const isPdfDataUrl = isPdfFile || rawDataUrl.startsWith('data:application/pdf');
+    if (isPdfDataUrl) {
+      showNotification('Converting PDF at 300 DPI & detecting Front/Back...');
+      try {
+        const pdfRes = await convertPdfToImage(rawDataUrl, 0, 300, null, 'aadhaar');
+        if (pdfRes?.dataUrl || pdfRes?.image) {
+          await processExtractedCardImage(pdfRes.dataUrl || pdfRes.image, targetSide, cardName);
+          return;
+        }
+      } catch (pdfErr) {
+        const msg = (pdfErr?.message || '').toLowerCase();
+        if (msg.includes('password') || msg.includes('401') || msg.includes('encrypted')) {
+          setIsDeskewing(null);
+          setPdfPasswordState({
+            isOpen: true,
+            fileName: fileOrUrl?.name || 'Document.pdf',
+            dataUrl: rawDataUrl,
+            targetSide,
+            errorMessage: '',
+            isSubmitting: false
+          });
+          return;
+        }
+        // Client-side PDF.js fallback for non-encrypted PDFs
+        try {
+          const pages = await renderAllPdfPages(rawDataUrl);
+          if (pages && pages.length > 0) {
+            await processExtractedCardImage(pages[0].dataUrl, targetSide, cardName);
+            return;
+          }
+        } catch (fallbackErr) {
+          console.error('PDF fallback error:', fallbackErr);
+        }
+        setIsDeskewing(null);
+        showNotification('Could not process PDF file.');
+        return;
+      }
+    }
+
+    await processExtractedCardImage(rawDataUrl, targetSide, cardName);
+  };
+
+  const handlePdfPasswordSubmit = async (password) => {
+    setPdfPasswordState((prev) => ({ ...prev, isSubmitting: true, errorMessage: '' }));
+    try {
+      const pdfRes = await convertPdfToImage(pdfPasswordState.dataUrl, 0, 300, password, 'aadhaar');
+      const imgUrl = pdfRes?.dataUrl || pdfRes?.image;
+      if (!imgUrl) throw new Error('Failed to unlock PDF page.');
+
+      const savedSide = pdfPasswordState.targetSide || 'front';
+      const savedName = (pdfPasswordState.fileName || '').replace(/\.[^/.]+$/, '');
+      setPdfPasswordState({
+        isOpen: false,
+        fileName: '',
+        dataUrl: null,
+        targetSide: 'front',
+        errorMessage: '',
+        isSubmitting: false
+      });
+      await processExtractedCardImage(imgUrl, savedSide, savedName);
+    } catch (err) {
+      setPdfPasswordState((prev) => ({
+        ...prev,
+        isSubmitting: false,
+        errorMessage: err?.message || 'Incorrect PDF password. Please try again.'
+      }));
+    }
+  };
+
+  const buildCardFilterString = (adjs) => {
+    if (!adjs) return 'none';
+    const b = adjs.brightness ?? 100;
+    const c = adjs.contrast ?? 100;
+    const s = adjs.saturation ?? 100;
+    let f = `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+    if (adjs.beautify) f += ' contrast(1.12) brightness(1.08) saturate(1.15)';
+    if (adjs.autoCorrect) f += ' contrast(1.18) brightness(1.05)';
+    return f;
+  };
+
+  // Drag & corner-resize listener for Photo Selection Box inside Front/Back card frames
+  useEffect(() => {
+    const onMove = (e) => {
+      const act = photoBoxActionRef.current;
+      if (!act) return;
+      const container = document.getElementById(`special-card-${act.side}-container`);
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const dx = ((e.clientX - act.startX) / rect.width) * 100;
+      const dy = ((e.clientY - act.startY) / rect.height) * 100;
+      let { x, y, width, height } = act.origBox;
+
+      if (act.mode === 'move') {
+        x = Math.max(0, Math.min(100 - width, x + dx));
+        y = Math.max(0, Math.min(100 - height, y + dy));
+      } else {
+        if (act.mode.includes('e')) width = Math.max(8, Math.min(100 - x, width + dx));
+        if (act.mode.includes('s')) height = Math.max(10, Math.min(100 - y, height + dy));
+        if (act.mode.includes('w')) {
+          const nx = Math.max(0, Math.min(x + width - 8, x + dx));
+          width = width + (x - nx);
+          x = nx;
+        }
+        if (act.mode.includes('n')) {
+          const ny = Math.max(0, Math.min(y + height - 10, y + dy));
+          height = height + (y - ny);
+          y = ny;
+        }
+      }
+      setPhotoBox({ x, y, width, height });
+    };
+    const onUp = () => {
+      photoBoxActionRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, []);
+
+  // Flatten adjustments onto either the selected photo box ONLY, or the entire card
+  const applySelectivePhotoAdjustments = (dataUrl, adjs, box) => {
+    if (!dataUrl) return Promise.resolve(dataUrl);
+    const hasAdj = adjs && (
+      (adjs.brightness !== undefined && adjs.brightness !== 100) ||
+      (adjs.contrast !== undefined && adjs.contrast !== 100) ||
+      (adjs.saturation !== undefined && adjs.saturation !== 100) ||
+      adjs.beautify ||
+      adjs.autoCorrect
+    );
+    if (!hasAdj) return Promise.resolve(dataUrl);
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve(dataUrl);
+
+          // Draw base unadjusted card
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Apply filter ONLY to selected photo region
+          const sx = Math.max(0, Math.round((box.x / 100) * w));
+          const sy = Math.max(0, Math.round((box.y / 100) * h));
+          const sw = Math.max(4, Math.min(w - sx, Math.round((box.width / 100) * w)));
+          const sh = Math.max(4, Math.min(h - sy, Math.round((box.height / 100) * h)));
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(sx, sy, sw, sh);
+          ctx.clip();
+          ctx.filter = buildCardFilterString(adjs);
+          ctx.drawImage(img, 0, 0, w, h);
+          ctx.restore();
+
+          resolve(canvas.toDataURL('image/png'));
+        } catch (e) {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
     });
   };
 
@@ -900,95 +1272,269 @@ export default function SpecialCardStudio({
 
   const getGridConfig = () => {
     if (gridMode === '2') {
-      return { cols: 1, rows: 2, totalSlots: 2 };
+      return { cols: 1, rows: 2, totalSlots: 2, cardWmm: 85.6, cardHmm: 54 };
     }
     if (gridMode === '4') {
-      return { cols: 2, rows: 2, totalSlots: 4 };
+      return { cols: 2, rows: 2, totalSlots: 4, cardWmm: 85.6, cardHmm: 54 };
     }
     if (gridMode === '6') {
-      return { cols: 2, rows: 3, totalSlots: 6 };
+      return { cols: 2, rows: 3, totalSlots: 6, cardWmm: 85.6, cardHmm: 54 };
+    }
+    if (gridMode === '8') {
+      return { cols: 2, rows: 4, totalSlots: 8, cardWmm: 85.6, cardHmm: 54 };
     }
     if (gridMode === 'custom') {
-      const c = Math.max(1, Math.min(6, parseInt(customCols, 10) || 2));
-      const r = Math.max(1, Math.min(6, parseInt(customRows, 10) || 2));
-      return { cols: c, rows: r, totalSlots: c * r };
+      const count = Math.max(1, Math.min(24, parseInt(customCardsPerPage, 10) || 10));
+      const wMm = Math.max(20, Math.min(200, parseFloat(customCardWidth) || 85.6));
+      const hMm = Math.max(20, Math.min(280, parseFloat(customCardHeight) || 54));
+      const c = count === 1 ? 1 : wMm > 100 ? 1 : 2;
+      const r = Math.max(1, Math.ceil(count / c));
+      return { cols: c, rows: r, totalSlots: count, cardWmm: wMm, cardHmm: hMm };
     }
-    // 'auto' mode: automatically pick grid configuration matching count
-    const count = Math.max(1, printQueue.length);
-    if (count <= 2) return { cols: 1, rows: 2, totalSlots: 2 };
-    if (count <= 4) return { cols: 2, rows: 2, totalSlots: 4 };
-    if (count <= 6) return { cols: 2, rows: 3, totalSlots: 6 };
-    if (count <= 8) return { cols: 2, rows: 4, totalSlots: 8 };
-    return { cols: 2, rows: 5, totalSlots: 10 };
+    // Default A4 Grid: 5 Rows x 2 Columns = 10 uniform slots (5 double-sided cards)
+    return { cols: 2, rows: 5, totalSlots: 10, cardWmm: 85.6, cardHmm: 54 };
   };
 
-  const { cols, rows, totalSlots } = getGridConfig();
+  const { cols, rows, totalSlots, cardWmm, cardHmm } = getGridConfig();
 
-  // Button 1 (Green): Add configured Front Side and Back Side of current active card
-  const handleAddFrontBackToPrint = () => {
+  // Helper: Find next available empty slot indices on the A4 sheet
+  const addItemsToEmptySlots = (itemsToAdd) => {
+    if (!itemsToAdd || itemsToAdd.length === 0) return false;
+    const occupied = new Set(
+      printQueue
+        .map((p, idx) => (typeof p.slotIndex === 'number' ? p.slotIndex : idx))
+        .filter((s) => s >= 0 && s < totalSlots)
+    );
+    const freeSlots = [];
+    for (let i = 0; i < totalSlots; i++) {
+      if (!occupied.has(i)) freeSlots.push(i);
+    }
+
+    if (freeSlots.length < itemsToAdd.length) {
+      const msg = `A4 Sheet Limit Reached! (${occupied.size}/${totalSlots} slots full). Please delete a card or click Reset to clear the sheet first.`;
+      showNotification(msg);
+      if (typeof window !== 'undefined' && window.alert) {
+        window.alert(msg);
+      }
+      return false;
+    }
+
+    const placedItems = itemsToAdd.map((item, i) => ({
+      ...item,
+      slotIndex: freeSlots[i],
+      offsetX: 0,
+      offsetY: 0,
+      rotation: 0,
+      isLocked: false
+    }));
+
+    commitPrintQueue((prev) => [...prev, ...placedItems]);
+    return true;
+  };
+
+  // Add Front + Back simultaneously into next 2 available empty slots on A4 sheet
+  const handleAddFrontBackToPrint = async () => {
     if (!activeCard || (!activeCard.front && !activeCard.back)) {
-      showNotification('Active card has no Front or Back image to add.');
+      showNotification('Please upload Front or Back card image first.');
       return;
     }
 
     const itemsToAdd = [];
     if (activeCard.front) {
+      let finalFront = activeCard.front;
+      if (isPhotoSelected && photoBoxSide === 'front') {
+        finalFront = await applySelectivePhotoAdjustments(activeCard.front, adjustments, photoBox);
+      } else if (!isPhotoSelected) {
+        finalFront = await applyAdjustmentsToImage(activeCard.front, adjustments);
+      }
       itemsToAdd.push({
         id: `print_front_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
         type: 'front',
-        img: activeCard.front,
+        img: finalFront,
         name: `${activeCard.name || 'Card'} (Front)`
       });
     }
     if (activeCard.back) {
+      let finalBack = activeCard.back;
+      if (isPhotoSelected && photoBoxSide === 'back') {
+        finalBack = await applySelectivePhotoAdjustments(activeCard.back, adjustments, photoBox);
+      } else if (!isPhotoSelected) {
+        finalBack = await applyAdjustmentsToImage(activeCard.back, adjustments);
+      }
       itemsToAdd.push({
         id: `print_back_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
         type: 'back',
-        img: activeCard.back,
+        img: finalBack,
         name: `${activeCard.name || 'Card'} (Back)`
       });
     }
 
-    setPrintQueue(prev => [...prev, ...itemsToAdd]);
-    showNotification(`Added Front + Back (${itemsToAdd.length} image${itemsToAdd.length > 1 ? 's' : ''}) to Print Preview!`);
+    if (addItemsToEmptySlots(itemsToAdd)) {
+      showNotification(`Placed ${itemsToAdd.length} card side${itemsToAdd.length > 1 ? 's' : ''} onto A4 sheet!`);
+    }
   };
 
-  // Button 2 (Blue): Add only images selected with checkboxes from top horizontal row
-  const handleAddSelectedImagesToPrint = () => {
-    const selected = cardsList.filter(c => c.selected);
-    if (selected.length === 0) {
-      showNotification('Please select at least one card in the top row.');
+  // Interactive A4 Sheet: Delete individual unlocked card from sheet
+  const handleDeletePrintCard = (cardId) => {
+    const target = printQueueRef.current.find((item) => item.id === cardId);
+    if (target?.isLocked) {
+      showNotification('Card is locked! Unlock it first to delete.');
       return;
     }
+    commitPrintQueue((prev) => prev.filter((item) => item.id !== cardId));
+    setSelectedPrintIds((prev) => prev.filter((id) => id !== cardId));
+    showNotification('Card removed from slot.');
+  };
 
-    const itemsToAdd = [];
-    selected.forEach((c, idx) => {
-      const imgUrl = c.front || c.img;
-      if (imgUrl) {
-        itemsToAdd.push({
-          id: `print_sel_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`,
-          type: 'selected',
-          img: imgUrl,
-          name: c.name || `Card #${idx + 1}`
-        });
+  // Interactive A4 Sheet: Rotate individual unlocked card by +90°
+  const handleRotatePrintCard90 = (cardId) => {
+    const target = printQueueRef.current.find((item) => item.id === cardId);
+    if (target?.isLocked) {
+      showNotification('Card is locked! Unlock it first to rotate.');
+      return;
+    }
+    commitPrintQueue((prev) =>
+      prev.map((item) =>
+        item.id === cardId ? { ...item, rotation: ((item.rotation || 0) + 90) % 360 } : item
+      )
+    );
+  };
+
+  // Interactive A4 Sheet: Toggle Lock / Unlock on individual card
+  const handleToggleLockPrintCard = (cardId) => {
+    commitPrintQueue((prev) =>
+      prev.map((item) =>
+        item.id === cardId ? { ...item, isLocked: !item.isLocked } : item
+      )
+    );
+  };
+
+  // Helper: Find which fixed grid slot the pointer is currently over
+  const findSlotUnderPointer = (clientX, clientY) => {
+    for (let i = 0; i < totalSlots; i++) {
+      const el = slotRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        return i;
       }
-    });
-
-    if (itemsToAdd.length === 0) {
-      showNotification('Selected cards do not contain valid images.');
-      return;
     }
-
-    setPrintQueue(prev => [...prev, ...itemsToAdd]);
-    showNotification(`Added ${itemsToAdd.length} selected image(s) to Print Preview!`);
+    return null;
   };
+
+  // Interactive A4 Sheet: Pointer Drag (with Auto-Snap to Grid Slots) & 360° Rotation Listeners
+  useEffect(() => {
+    const handlePointerMove = (e) => {
+      const action = pointerActionRef.current;
+      if (!action) return;
+
+      const zoomFactor = cardZoom / 100 || 1;
+      if (action.mode === 'drag') {
+        const dx = (e.clientX - action.startX) / zoomFactor;
+        const dy = (e.clientY - action.startY) / zoomFactor;
+        const hovered = findSlotUnderPointer(e.clientX, e.clientY);
+        setHoverSlotIndex(hovered);
+
+        setPrintQueue((prev) =>
+          prev.map((item) => {
+            if (item.isLocked) return item;
+            const orig = action.origOffsets[item.id];
+            if (!orig) return item;
+            return {
+              ...item,
+              offsetX: Math.round(orig.x + dx),
+              offsetY: Math.round(orig.y + dy)
+            };
+          })
+        );
+      } else if (action.mode === 'rotate') {
+        const angleRad = Math.atan2(e.clientY - action.centerY, e.clientX - action.centerX);
+        let deg = Math.round((angleRad * 180) / Math.PI + 90);
+        deg = ((deg % 360) + 360) % 360;
+        setPrintQueue((prev) =>
+          prev.map((item) =>
+            item.id === action.cardId && !item.isLocked ? { ...item, rotation: deg } : item
+          )
+        );
+      }
+    };
+
+    const handlePointerUp = (e) => {
+      const action = pointerActionRef.current;
+      pointerActionRef.current = null;
+      setHoverSlotIndex(null);
+      if (!action) return;
+
+      if (action.mode === 'drag') {
+        const targetSlot = findSlotUnderPointer(e.clientX, e.clientY);
+        const primaryCardId = action.primaryCardId;
+        const origSlot = action.origSlotIndex;
+
+        commitPrintQueue((prev) => {
+          const primaryCard = prev.find((p) => p.id === primaryCardId);
+          if (!primaryCard || primaryCard.isLocked) {
+            return prev.map((p) =>
+              action.origOffsets[p.id] ? { ...p, offsetX: 0, offsetY: 0 } : p
+            );
+          }
+
+          if (targetSlot !== null && targetSlot !== origSlot) {
+            const occupant = prev.find(
+              (p, idx) =>
+                p.id !== primaryCardId &&
+                (typeof p.slotIndex === 'number' ? p.slotIndex : idx) === targetSlot
+            );
+            if (occupant?.isLocked) {
+              showNotification(`Slot ${targetSlot + 1} is locked! Unlock it first.`);
+              return prev.map((p) =>
+                action.origOffsets[p.id] ? { ...p, offsetX: 0, offsetY: 0 } : p
+              );
+            }
+            return prev.map((p) => {
+              if (p.id === primaryCardId) {
+                return { ...p, slotIndex: targetSlot, offsetX: 0, offsetY: 0 };
+              }
+              if (occupant && p.id === occupant.id) {
+                return { ...p, slotIndex: origSlot, offsetX: 0, offsetY: 0 };
+              }
+              return action.origOffsets[p.id] ? { ...p, offsetX: 0, offsetY: 0 } : p;
+            });
+          }
+
+          // Snap cleanly back into slot center
+          return prev.map((p) =>
+            action.origOffsets[p.id] ? { ...p, offsetX: 0, offsetY: 0 } : p
+          );
+        });
+      } else if (action.mode === 'rotate') {
+        commitPrintQueue((prev) => [...prev]);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [cardZoom, totalSlots]);
 
   // Canvas builder for 300 DPI high-resolution output matching live A4 preview precisely
   const generateHighResSheetCanvas = async () => {
     return new Promise((resolve, reject) => {
       try {
-        const { cols: cCount, rows: rCount, totalSlots: maxSlots } = getGridConfig();
-        const activeItems = printQueue.slice(0, maxSlots);
+        const { cols: cCount, rows: rCount, totalSlots: maxSlots, cardWmm: wMm, cardHmm: hMm } = getGridConfig();
+        const activeItems = printQueue.filter((item, idx) => {
+          const sIdx = typeof item.slotIndex === 'number' ? item.slotIndex : idx;
+          return sIdx >= 0 && sIdx < maxSlots;
+        });
         if (activeItems.length === 0) {
           throw new Error('Print preview sheet is empty. Please add cards first.');
         }
@@ -1004,22 +1550,23 @@ export default function SpecialCardStudio({
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, A4_W, A4_H);
 
-        // Map UI margins and gap to 300 DPI canvas
-        const scaleX = A4_W / 300;
-        const scaleY = A4_H / 420;
+        // Map UI preview sheet (~320x448) to 300 DPI A4 canvas (2480x3508)
+        const sheetPreviewW = a4SheetRef.current?.clientWidth || 320;
+        const sheetPreviewH = a4SheetRef.current?.clientHeight || 448;
+        const scaleX = A4_W / sheetPreviewW;
+        const scaleY = A4_H / sheetPreviewH;
 
-        const mX = Math.max(30, Math.round(marginX * scaleX * 0.7));
-        const mY = Math.max(40, Math.round(marginY * scaleY * 0.7));
-        const gap = Math.max(2, Math.round(cardGap * scaleX * 0.6));
+        const mX = Math.round(marginX * scaleX);
+        const mY = Math.round(marginY * scaleY);
+        const gap = Math.round(cardGap * scaleX);
 
-        const availW = A4_W - (mX * 2);
-        const availH = A4_H - (mY * 2);
+        const availW = A4_W - mX * 2;
+        const availH = A4_H - mY * 2;
 
-        const cellW = (availW - ((cCount - 1) * gap)) / cCount;
-        const cellH = (availH - ((rCount - 1) * gap)) / rCount;
+        const cellW = (availW - (cCount - 1) * gap) / cCount;
+        const cellH = (availH - (rCount - 1) * gap) / rCount;
 
-        // CR80 Aspect ratio: 85.6 / 54
-        const targetRatio = 85.6 / 54.0;
+        const targetRatio = wMm / hMm;
         let baseCardW, baseCardH;
         if (cellW / cellH > targetRatio) {
           baseCardH = cellH;
@@ -1032,6 +1579,7 @@ export default function SpecialCardStudio({
         const scaleMul = cardScale / 100.0;
         const finalCardW = baseCardW * scaleMul;
         const finalCardH = baseCardH * scaleMul;
+        const scaledRadius = Math.max(0, cornerRadius * scaleX);
 
         const loadImage = (src) => new Promise((res) => {
           if (!src) return res(null);
@@ -1045,46 +1593,59 @@ export default function SpecialCardStudio({
         Promise.all(activeItems.map(item => loadImage(item.front || item.img))).then(loadedImgs => {
           activeItems.forEach((item, idx) => {
             const img = loadedImgs[idx];
-            const r = Math.floor(idx / cCount);
-            const c = idx % cCount;
+            const slotIdx = typeof item.slotIndex === 'number' ? item.slotIndex : idx;
+            const r = Math.floor(slotIdx / cCount);
+            const c = slotIdx % cCount;
 
             const cellLeft = mX + c * (cellW + gap);
             const cellTop = mY + r * (cellH + gap);
 
-            const cardX = cellLeft + (cellW - finalCardW) / 2;
-            const cardY = cellTop + (cellH - finalCardH) / 2;
+            const cardX = cellLeft + (cellW - finalCardW) / 2 + (item.offsetX || 0) * scaleX;
+            const cardY = cellTop + (cellH - finalCardH) / 2 + (item.offsetY || 0) * scaleY;
+            const centerX = cardX + finalCardW / 2;
+            const centerY = cardY + finalCardH / 2;
+            const angleRad = ((item.rotation || 0) * Math.PI) / 180;
 
-            // Draw card container background
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            if (angleRad !== 0) ctx.rotate(angleRad);
+
+            const drawX = -finalCardW / 2;
+            const drawY = -finalCardH / 2;
+
+            // Rounded corner clip path
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') {
+              ctx.roundRect(drawX, drawY, finalCardW, finalCardH, scaledRadius);
+            } else {
+              ctx.rect(drawX, drawY, finalCardW, finalCardH);
+            }
+            ctx.clip();
+
+            // Card white background
             ctx.fillStyle = '#ffffff';
-            ctx.fillRect(cardX, cardY, finalCardW, finalCardH);
-
-            // Draw image with ~1px internal padding and cover crop
-            const pad = 1;
-            const imgX = cardX + pad;
-            const imgY = cardY + pad;
-            const imgW = finalCardW - (pad * 2);
-            const imgH = finalCardH - (pad * 2);
+            ctx.fillRect(drawX, drawY, finalCardW, finalCardH);
 
             if (img && img.naturalWidth && img.naturalHeight) {
-              const srcRatio = img.naturalWidth / img.naturalHeight;
-              const dstRatio = imgW / imgH;
-              let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
-
-              if (srcRatio > dstRatio) {
-                sw = img.naturalHeight * dstRatio;
-                sx = (img.naturalWidth - sw) / 2;
-              } else {
-                sh = img.naturalWidth / dstRatio;
-                sy = (img.naturalHeight - sh) / 2;
-              }
-
-              ctx.drawImage(img, sx, sy, sw, sh, imgX, imgY, imgW, imgH);
+              // Exact full-image fit (zero top/bottom/side cropping, matching Front/Back preview frames)
+              ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, drawX, drawY, finalCardW, finalCardH);
             }
+            ctx.restore();
 
-            // Subtle container border
+            // Subtle rounded border
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            if (angleRad !== 0) ctx.rotate(angleRad);
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') {
+              ctx.roundRect(-finalCardW / 2, -finalCardH / 2, finalCardW, finalCardH, scaledRadius);
+            } else {
+              ctx.rect(-finalCardW / 2, -finalCardH / 2, finalCardW, finalCardH);
+            }
             ctx.strokeStyle = '#cbd5e1';
             ctx.lineWidth = 1;
-            ctx.strokeRect(cardX, cardY, finalCardW, finalCardH);
+            ctx.stroke();
+            ctx.restore();
           });
 
           resolve(canvas);
@@ -1229,7 +1790,7 @@ export default function SpecialCardStudio({
     }
 
     const { totalSlots: maxSlots } = getGridConfig();
-    const activeItems = printQueue.slice(0, maxSlots);
+    const activeItems = printQueue.filter((item, idx) => (typeof item.slotIndex === 'number' ? item.slotIndex : idx) < maxSlots);
     if (activeItems.length === 0) {
       showNotification('Print preview sheet is empty. Please add cards first.');
       return;
@@ -1323,7 +1884,7 @@ export default function SpecialCardStudio({
   // Real Export implementation for JPG, PNG, PDF, and Word (DOCX)
   const handleExportSheet = async (format = 'PNG') => {
     const { totalSlots: maxSlots } = getGridConfig();
-    const activeItems = printQueue.slice(0, maxSlots);
+    const activeItems = printQueue.filter((item, idx) => (typeof item.slotIndex === 'number' ? item.slotIndex : idx) < maxSlots);
     if (activeItems.length === 0) {
       showNotification('Print preview sheet is empty. Please add cards first.');
       return;
@@ -1426,11 +1987,30 @@ export default function SpecialCardStudio({
         onApplyCrop={handleApplyPerspectiveCrop}
       />
 
+      {/* PDF Password Modal for Password-Protected Aadhaar / PAN / e-ID PDFs */}
+      <PdfPasswordModal
+        isOpen={pdfPasswordState.isOpen}
+        fileName={pdfPasswordState.fileName}
+        errorMessage={pdfPasswordState.errorMessage}
+        isSubmitting={pdfPasswordState.isSubmitting}
+        onSubmit={handlePdfPasswordSubmit}
+        onCancel={() =>
+          setPdfPasswordState({
+            isOpen: false,
+            fileName: '',
+            dataUrl: null,
+            targetSide: 'front',
+            errorMessage: '',
+            isSubmitting: false
+          })
+        }
+      />
+
       {/* Hidden File Inputs */}
       <input type="file" ref={fileInputRef} multiple accept="image/*,.pdf" onChange={handleFileUpload} className="hidden" />
       <input type="file" ref={docFileInputRef} multiple accept="image/*,.pdf" onChange={handleFileUpload} className="hidden" />
-      <input type="file" ref={replaceFrontRef} accept="image/*" onChange={(e) => handleFileUpload(e, 'front')} className="hidden" />
-      <input type="file" ref={replaceBackRef} accept="image/*" onChange={(e) => handleFileUpload(e, 'back')} className="hidden" />
+      <input type="file" ref={replaceFrontRef} accept="image/*,.pdf" onChange={(e) => handleFileUpload(e, 'front')} className="hidden" />
+      <input type="file" ref={replaceBackRef} accept="image/*,.pdf" onChange={(e) => handleFileUpload(e, 'back')} className="hidden" />
 
       {/* CENTER WORKSPACE (Cols 1 to 5) */}
       <div className="col-span-5 flex flex-col gap-2.5 overflow-y-auto pr-1">
@@ -1447,7 +2027,7 @@ export default function SpecialCardStudio({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Cards Mode</span>
+            <span>Photo Album</span>
           </button>
           <button
             type="button"
@@ -1471,128 +2051,58 @@ export default function SpecialCardStudio({
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Docs Mode</span>
+            <span>PVC Card Mode</span>
           </button>
         </div>
 
-        {/* ================= CARDS MODE UI ================= */}
+        {/* ================= PHOTO ALBUM MODE UI ================= */}
         {activeMode === 'cards' && (
           <>
-            {/* Horizontal Thumbnail Reel */}
-            <div className="bg-white rounded-xl border border-slate-200 p-2.5 shadow-2xs shrink-0 flex flex-col justify-between h-[170px]">
-              <div className="flex items-center justify-between mb-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
-                    {cardsList.length} Cards
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    {selectedCardsCount} Selected
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setCardsList(cardsList.map(c => ({ ...c, selected: true })))}
-                    className="px-1.5 py-0.5 hover:bg-slate-100 text-slate-600 rounded text-[11px] font-bold cursor-pointer"
-                  >
-                    Select All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCardsList(cardsList.map(c => ({ ...c, selected: false })))}
-                    className="px-1.5 py-0.5 hover:bg-slate-100 text-slate-600 rounded text-[11px] font-bold cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRemoveSelectedCards}
-                    className="p-1 hover:bg-rose-50 text-rose-600 rounded cursor-pointer"
-                    title="Remove Selected"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="h-3.5 w-[1px] bg-slate-200 mx-0.5"></div>
-                  <button type="button" onClick={() => setActiveCardIndex(i => Math.max(0, i - 1))} className="p-0.5 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
-                  <button type="button" onClick={() => setActiveCardIndex(i => Math.min(cardsList.length - 1, i + 1))} className="p-0.5 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
-                </div>
-              </div>
-
-              {/* Reel items */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 h-[114px]">
-                {cardsList.length === 0 ? (
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full h-full border-2 border-dashed border-blue-300 bg-blue-50/40 rounded-xl flex flex-col items-center justify-center text-blue-700 cursor-pointer hover:bg-blue-50 transition-colors"
-                  >
-                    <Plus className="w-5 h-5 mb-0.5" />
-                    <span className="text-[11px] font-bold">Horizontal Track is Empty. Click here or upload card images!</span>
-                  </div>
-                ) : (
-                  cardsList.map((card, idx) => (
-                    <div
-                      key={card.id}
-                      draggable={true}
-                      onDragStart={(e) => handleThumbnailDragStart(e, card, idx)}
-                      onClick={() => setActiveCardIndex(idx)}
-                      className={`flex-shrink-0 w-20 p-[1px] rounded-lg border cursor-grab active:cursor-grabbing transition-all select-none ${
-                        activeCardIndex === idx
-                          ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-500'
-                          : 'border-slate-200 hover:border-slate-300 bg-white'
-                      }`}
-                      title="Drag into Front Side or Back Side • Click to select"
-                    >
-                      <div className="flex items-center justify-between mb-0.5 px-1">
-                        <input
-                          type="checkbox"
-                          checked={card.selected}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            const updated = [...cardsList];
-                            updated[idx].selected = e.target.checked;
-                            setCardsList(updated);
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          className="w-3 h-3 text-blue-600 rounded cursor-pointer"
-                        />
-                        <span className="text-[8.5px] font-bold text-slate-500">#{idx + 1}</span>
-                      </div>
-                      <div className="aspect-[85.6/54] bg-slate-100 rounded overflow-hidden border border-slate-200 mb-0.5 p-[1px] pointer-events-none">
-                        <img src={card.front} alt={card.name} className="w-full h-full object-cover pointer-events-none" />
-                      </div>
-                      <p className="text-[9px] font-bold text-slate-800 truncate text-center pointer-events-none">{card.name}</p>
-                    </div>
-                  ))
-                )}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex-shrink-0 w-16 aspect-[85.6/54] rounded-lg border-2 border-dashed border-slate-300 hover:border-blue-500 bg-slate-50 hover:bg-blue-50/30 flex flex-col items-center justify-center text-slate-500 hover:text-blue-600 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 mb-0.5" />
-                  <span className="text-[9px] font-bold">Add</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Main Card Editor (Clickable & Selectable Front & Back Containers) */}
+            {/* Main Card Editor (Clean Aadhaar-style Front & Back Containers) */}
             <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs flex-1 flex flex-col justify-between">
               <div>
                 <div className="grid grid-cols-2 gap-4 mb-4">
                   {/* 1. FRONT SIDE FRAME */}
                   <div className="flex flex-col">
-                    <div className="flex items-center gap-2 mb-2 px-0.5 min-h-[22px]">
-                      <span className="text-sm font-bold text-slate-800">Front Side</span>
-                      {activeSide === 'front' && (
-                        <span className="px-2 py-0.5 bg-[#e6f4ff] text-[#1677ff] rounded-md text-[10px] font-bold">
-                          Active
-                        </span>
+                    <div className="flex items-center justify-between mb-2 px-0.5 min-h-[22px]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-slate-800">Front Side</span>
+                        {activeSide === 'front' && (
+                          <span className="px-2 py-0.5 bg-[#e6f4ff] text-[#1677ff] rounded-md text-[10px] font-bold">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      {activeCard?.front && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPhotoSelected && photoBoxSide === 'front') {
+                              setIsPhotoSelected(false);
+                            } else {
+                              setActiveSide('front');
+                              setPhotoBoxSide('front');
+                              setIsPhotoSelected(true);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${
+                            isPhotoSelected && photoBoxSide === 'front'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                              : 'bg-slate-50 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border-slate-200'
+                          }`}
+                          title="Toggle Photo Selection Box (when active, Brightness/Beautify affect ONLY the photo; when off, they affect the whole card)"
+                        >
+                          {isPhotoSelected && photoBoxSide === 'front' ? 'Photo Selected ✓' : 'Select Photo'}
+                        </button>
                       )}
                     </div>
 
                     <div
                       id="special-card-front-container"
-                      onClick={() => setActiveSide('front')}
+                      onClick={() => {
+                        setActiveSide('front');
+                        if (isPhotoSelected) setIsPhotoSelected(false);
+                      }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         if (!activeCard?.front && !activeCard?.frontRaw) return;
@@ -1601,7 +2111,7 @@ export default function SpecialCardStudio({
                           imageSrc: activeCard?.frontRaw || activeCard?.front,
                           targetSide: 'front',
                           preset: 'card',
-                          title: 'Manual Crop • Special Card • Front Side'
+                          title: 'Full PDF / Document Crop • Front Side'
                         });
                       }}
                       onDragOver={(e) => handleContainerDragOver(e, 'front')}
@@ -1616,7 +2126,7 @@ export default function SpecialCardStudio({
                           : 'border-dashed border-slate-300 hover:border-blue-300'
                       }`}
                     >
-                      {/* Top-Left Circular Crop Button */}
+                      {/* Top-Left Circular Crop Button (Crops the currently cropped card) */}
                       {activeCard?.front && (
                         <button
                           type="button"
@@ -1624,14 +2134,14 @@ export default function SpecialCardStudio({
                             e.stopPropagation();
                             setPerspectiveModalState({
                               isOpen: true,
-                              imageSrc: activeCard?.frontRaw || activeCard?.front,
+                              imageSrc: activeCard?.front || activeCard?.frontRaw,
                               targetSide: 'front',
                               preset: 'card',
-                              title: 'Manual Crop • Special Card • Front Side'
+                              title: 'Crop Card • Front Side (Double-click card for Full PDF)'
                             });
                           }}
                           className="absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-white/95 hover:bg-white text-slate-700 hover:text-blue-600 shadow-md border border-slate-200/80 flex items-center justify-center cursor-pointer transition-all"
-                          title="Micro-Crop Adjust (4-Point Free Perspective Crop)"
+                          title="Crop this Card (Double-click card to open full PDF)"
                         >
                           <Crop className="w-4 h-4" />
                         </button>
@@ -1647,7 +2157,7 @@ export default function SpecialCardStudio({
                         className={`absolute top-2.5 right-2.5 z-20 w-8 h-8 rounded-full bg-white/95 hover:bg-white text-slate-700 hover:text-blue-600 shadow-md border border-slate-200/80 flex items-center justify-center cursor-pointer transition-all ${
                           !activeCard?.front ? 'opacity-100' : 'opacity-90 hover:opacity-100'
                         }`}
-                        title="Upload or Replace File"
+                        title="Upload or Replace File (Image / PDF)"
                       >
                         <Upload className="w-4 h-4" />
                       </button>
@@ -1664,11 +2174,78 @@ export default function SpecialCardStudio({
 
                       {/* Image or Empty State */}
                       {activeCard?.front ? (
-                        <img
-                          src={activeCard.front}
-                          alt="Front"
-                          className="w-full h-full object-fill block pointer-events-none rounded-none select-none"
-                        />
+                        <>
+                          <img
+                            src={activeCard.front}
+                            alt="Front"
+                            className="w-full h-full object-fill block pointer-events-none rounded-none select-none"
+                            style={{
+                              filter: !isPhotoSelected ? buildCardFilterString(adjustments) : 'none'
+                            }}
+                          />
+                          {/* Photo-Selective Filter Overlay + Draggable Frame */}
+                          {isPhotoSelected && photoBoxSide === 'front' && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                photoBoxActionRef.current = {
+                                  side: 'front',
+                                  mode: 'move',
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  origBox: { ...photoBox }
+                                };
+                              }}
+                              style={{
+                                left: `${photoBox.x}%`,
+                                top: `${photoBox.y}%`,
+                                width: `${photoBox.width}%`,
+                                height: `${photoBox.height}%`
+                              }}
+                              className="absolute border-2 border-dashed border-blue-500 shadow-[0_0_0_1px_rgba(255,255,255,0.8)] cursor-move z-20"
+                              title="Drag to position over Photo • Adjustments apply ONLY inside this box"
+                            >
+                              <div className="w-full h-full overflow-hidden relative pointer-events-none">
+                                <img
+                                  src={activeCard.front}
+                                  alt=""
+                                  style={{
+                                    position: 'absolute',
+                                    width: `${(100 / Math.max(1, photoBox.width)) * 100}%`,
+                                    height: `${(100 / Math.max(1, photoBox.height)) * 100}%`,
+                                    maxWidth: 'none',
+                                    left: `${(-photoBox.x / Math.max(1, photoBox.width)) * 100}%`,
+                                    top: `${(-photoBox.y / Math.max(1, photoBox.height)) * 100}%`,
+                                    filter: buildCardFilterString(adjustments)
+                                  }}
+                                  className="object-fill"
+                                />
+                              </div>
+                              {['nw', 'ne', 'sw', 'se'].map((h) => (
+                                <div
+                                  key={h}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    photoBoxActionRef.current = {
+                                      side: 'front',
+                                      mode: h,
+                                      startX: e.clientX,
+                                      startY: e.clientY,
+                                      origBox: { ...photoBox }
+                                    };
+                                  }}
+                                  className={`absolute w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs z-30 ${
+                                    h === 'nw' ? '-top-1 -left-1 cursor-nwse-resize' :
+                                    h === 'ne' ? '-top-1 -right-1 cursor-nesw-resize' :
+                                    h === 'sw' ? '-bottom-1 -left-1 cursor-nesw-resize' :
+                                    '-bottom-1 -right-1 cursor-nwse-resize'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <div
                           onClick={(e) => {
@@ -1679,7 +2256,7 @@ export default function SpecialCardStudio({
                         >
                           <Upload className="w-8 h-8 mb-2 text-slate-400" />
                           <span className="text-xs font-bold text-slate-600">Front Side (Empty)</span>
-                          <span className="text-[10px] text-slate-400">Click to Upload • Drag & Drop</span>
+                          <span className="text-[10px] text-slate-400">Click to Upload PDF / Image</span>
                         </div>
                       )}
                     </div>
@@ -1687,18 +2264,45 @@ export default function SpecialCardStudio({
 
                   {/* 2. BACK SIDE FRAME */}
                   <div className="flex flex-col">
-                    <div className="flex items-center gap-2 mb-2 px-0.5 min-h-[22px]">
-                      <span className="text-sm font-bold text-slate-800">Back Side</span>
-                      {activeSide === 'back' && (
-                        <span className="px-2 py-0.5 bg-[#e6f4ff] text-[#1677ff] rounded-md text-[10px] font-bold">
-                          Active
-                        </span>
+                    <div className="flex items-center justify-between mb-2 px-0.5 min-h-[22px]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-slate-800">Back Side</span>
+                        {activeSide === 'back' && (
+                          <span className="px-2 py-0.5 bg-[#e6f4ff] text-[#1677ff] rounded-md text-[10px] font-bold">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      {activeCard?.back && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPhotoSelected && photoBoxSide === 'back') {
+                              setIsPhotoSelected(false);
+                            } else {
+                              setActiveSide('back');
+                              setPhotoBoxSide('back');
+                              setIsPhotoSelected(true);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${
+                            isPhotoSelected && photoBoxSide === 'back'
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                              : 'bg-slate-50 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border-slate-200'
+                          }`}
+                          title="Toggle Photo Selection Box"
+                        >
+                          {isPhotoSelected && photoBoxSide === 'back' ? 'Photo Selected ✓' : 'Select Photo'}
+                        </button>
                       )}
                     </div>
 
                     <div
                       id="special-card-back-container"
-                      onClick={() => setActiveSide('back')}
+                      onClick={() => {
+                        setActiveSide('back');
+                        if (isPhotoSelected) setIsPhotoSelected(false);
+                      }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         if (!activeCard?.back && !activeCard?.backRaw) return;
@@ -1707,7 +2311,7 @@ export default function SpecialCardStudio({
                           imageSrc: activeCard?.backRaw || activeCard?.back,
                           targetSide: 'back',
                           preset: 'card',
-                          title: 'Manual Crop • Special Card • Back Side'
+                          title: 'Full PDF / Document Crop • Back Side'
                         });
                       }}
                       onDragOver={(e) => handleContainerDragOver(e, 'back')}
@@ -1722,7 +2326,7 @@ export default function SpecialCardStudio({
                           : 'border-dashed border-slate-300 hover:border-blue-300'
                       }`}
                     >
-                      {/* Top-Left Circular Crop Button */}
+                      {/* Top-Left Circular Crop Button (Crops the currently cropped card) */}
                       {activeCard?.back && (
                         <button
                           type="button"
@@ -1730,14 +2334,14 @@ export default function SpecialCardStudio({
                             e.stopPropagation();
                             setPerspectiveModalState({
                               isOpen: true,
-                              imageSrc: activeCard?.backRaw || activeCard?.back,
+                              imageSrc: activeCard?.back || activeCard?.backRaw,
                               targetSide: 'back',
                               preset: 'card',
-                              title: 'Manual Crop • Special Card • Back Side'
+                              title: 'Crop Card • Back Side (Double-click card for Full PDF)'
                             });
                           }}
                           className="absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-white/95 hover:bg-white text-slate-700 hover:text-blue-600 shadow-md border border-slate-200/80 flex items-center justify-center cursor-pointer transition-all"
-                          title="Micro-Crop Adjust (4-Point Free Perspective Crop)"
+                          title="Crop this Card (Double-click card to open full PDF)"
                         >
                           <Crop className="w-4 h-4" />
                         </button>
@@ -1753,7 +2357,7 @@ export default function SpecialCardStudio({
                         className={`absolute top-2.5 right-2.5 z-20 w-8 h-8 rounded-full bg-white/95 hover:bg-white text-slate-700 hover:text-blue-600 shadow-md border border-slate-200/80 flex items-center justify-center cursor-pointer transition-all ${
                           !activeCard?.back ? 'opacity-100' : 'opacity-90 hover:opacity-100'
                         }`}
-                        title="Upload or Replace File"
+                        title="Upload or Replace File (Image / PDF)"
                       >
                         <Upload className="w-4 h-4" />
                       </button>
@@ -1770,11 +2374,77 @@ export default function SpecialCardStudio({
 
                       {/* Image or Empty State */}
                       {activeCard?.back ? (
-                        <img
-                          src={activeCard.back}
-                          alt="Back"
-                          className="w-full h-full object-fill block pointer-events-none rounded-none select-none"
-                        />
+                        <>
+                          <img
+                            src={activeCard.back}
+                            alt="Back"
+                            className="w-full h-full object-fill block pointer-events-none rounded-none select-none"
+                            style={{
+                              filter: !isPhotoSelected ? buildCardFilterString(adjustments) : 'none'
+                            }}
+                          />
+                          {isPhotoSelected && photoBoxSide === 'back' && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                photoBoxActionRef.current = {
+                                  side: 'back',
+                                  mode: 'move',
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  origBox: { ...photoBox }
+                                };
+                              }}
+                              style={{
+                                left: `${photoBox.x}%`,
+                                top: `${photoBox.y}%`,
+                                width: `${photoBox.width}%`,
+                                height: `${photoBox.height}%`
+                              }}
+                              className="absolute border-2 border-dashed border-blue-500 shadow-[0_0_0_1px_rgba(255,255,255,0.8)] cursor-move z-20"
+                              title="Drag to position over Photo • Adjustments apply ONLY inside this box"
+                            >
+                              <div className="w-full h-full overflow-hidden relative pointer-events-none">
+                                <img
+                                  src={activeCard.back}
+                                  alt=""
+                                  style={{
+                                    position: 'absolute',
+                                    width: `${(100 / Math.max(1, photoBox.width)) * 100}%`,
+                                    height: `${(100 / Math.max(1, photoBox.height)) * 100}%`,
+                                    maxWidth: 'none',
+                                    left: `${(-photoBox.x / Math.max(1, photoBox.width)) * 100}%`,
+                                    top: `${(-photoBox.y / Math.max(1, photoBox.height)) * 100}%`,
+                                    filter: buildCardFilterString(adjustments)
+                                  }}
+                                  className="object-fill"
+                                />
+                              </div>
+                              {['nw', 'ne', 'sw', 'se'].map((h) => (
+                                <div
+                                  key={h}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    photoBoxActionRef.current = {
+                                      side: 'back',
+                                      mode: h,
+                                      startX: e.clientX,
+                                      startY: e.clientY,
+                                      origBox: { ...photoBox }
+                                    };
+                                  }}
+                                  className={`absolute w-2.5 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-xs z-30 ${
+                                    h === 'nw' ? '-top-1 -left-1 cursor-nwse-resize' :
+                                    h === 'ne' ? '-top-1 -right-1 cursor-nesw-resize' :
+                                    h === 'sw' ? '-bottom-1 -left-1 cursor-nesw-resize' :
+                                    '-bottom-1 -right-1 cursor-nwse-resize'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <div
                           onClick={(e) => {
@@ -1785,7 +2455,7 @@ export default function SpecialCardStudio({
                         >
                           <Upload className="w-8 h-8 mb-2 text-slate-400" />
                           <span className="text-xs font-bold text-slate-600">Back Side (Empty)</span>
-                          <span className="text-[10px] text-slate-400">Click to Upload • Drag & Drop</span>
+                          <span className="text-[10px] text-slate-400">Click to Upload PDF / Image</span>
                         </div>
                       )}
                     </div>
@@ -1817,25 +2487,29 @@ export default function SpecialCardStudio({
                 </div>
               </div>
 
-              {/* Two Separate Print Preview Buttons: Green (Add Front + Back) & Blue (Add Selected Images) */}
-              <div className="grid grid-cols-2 gap-2 mt-4">
+              {/* Action Buttons: Add Front + Back to A4 Sheet & Clear Frames */}
+              <div className="flex items-center gap-2 mt-4">
                 <button
                   type="button"
                   onClick={handleAddFrontBackToPrint}
-                  className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer active:scale-[0.99]"
-                  title="Add configured Front Side and Back Side to Print Preview"
+                  className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+                  title="Split & place Front Side and Back Side into next empty A4 slots"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Front + Back</span>
+                  <span>Add Front + Back to A4 Sheet ({printQueue.length}/{totalSlots})</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleAddSelectedImagesToPrint}
-                  className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer active:scale-[0.99]"
-                  title="Add only images selected with checkboxes to Print Preview"
+                  onClick={() => {
+                    setCardsList([]);
+                    setActiveCardIndex(0);
+                    showNotification('Card frames cleared for next upload.');
+                  }}
+                  className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer"
+                  title="Clear Front & Back frames to upload next card"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Selected Images</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear</span>
                 </button>
               </div>
             </div>
@@ -2322,24 +2996,66 @@ export default function SpecialCardStudio({
         
         {/* Print Preview Header & Canvas (Zoom zooms A4 sheet, Reset blank sheet) */}
         <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-2xs shrink-0 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
             <div className="flex items-center gap-2">
               <Printer className="w-4 h-4 text-slate-700" />
               <span className="text-xs font-bold text-slate-800">
-                Print Preview ({activeMode === 'docs' ? docsPrintQueue.length : printQueue.length} queued)
+                Print Preview ({activeMode === 'docs' ? docsPrintQueue.length : `${printQueue.length}/${totalSlots}`} queued)
               </span>
             </div>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {activeMode === 'cards' && (
+                <>
+                  <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5" title="Adjust Card Rounded Corners">
+                    <span className="text-[10px] font-bold text-slate-600">Radius:</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="24"
+                      value={cornerRadius}
+                      onChange={(e) => setCornerRadius(Number(e.target.value))}
+                      className="w-12 accent-blue-600 h-1 bg-slate-200 rounded cursor-pointer"
+                    />
+                    <span className="font-mono text-[10px] font-bold text-blue-600 w-6">{cornerRadius}px</span>
+                  </div>
+                  <div className="flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={handleUndoPrint}
+                      disabled={historyMeta.index <= 0}
+                      className="p-1 rounded hover:bg-white text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      title="Undo (Ctrl+Z)"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRedoPrint}
+                      disabled={historyMeta.index >= historyMeta.length - 1}
+                      className="p-1 rounded hover:bg-white text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      title="Redo (Ctrl+Y)"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setCardZoom(100);
                   if (activeMode === 'docs') {
                     setDocsPrintQueue([]);
-                    showNotification('Docs print preview sheet reset (100% zoom & blank sheet).');
+                    showNotification('PVC Card print preview sheet reset (100% zoom & blank sheet).');
                   } else {
-                    setPrintQueue([]);
-                    showNotification('Print preview sheet reset (100% zoom & blanked).');
+                    const lockedOnly = printQueue.filter((item) => item.isLocked);
+                    commitPrintQueue(lockedOnly);
+                    setSelectedPrintIds([]);
+                    showNotification(
+                      lockedOnly.length > 0
+                        ? `Cleared unlocked cards (${lockedOnly.length} locked card preserved).`
+                        : 'Print preview sheet reset (100% zoom & blanked).'
+                    );
                   }
                 }}
                 className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded font-bold text-[11px] border border-rose-200 cursor-pointer flex items-center gap-1"
@@ -2347,7 +3063,7 @@ export default function SpecialCardStudio({
               >
                 <RotateCcw className="w-3 h-3" /> Reset
               </button>
-              <span className="text-slate-500 font-semibold ml-1">Zoom:</span>
+              <span className="text-slate-500 font-semibold ml-0.5">Zoom:</span>
               <button type="button" onClick={() => setCardZoom(z => Math.max(50, z - 10))} className="w-5 h-5 bg-slate-100 rounded font-bold cursor-pointer">-</button>
               <span className="font-mono font-bold text-slate-700">{cardZoom}%</span>
               <button type="button" onClick={() => setCardZoom(z => Math.min(200, z + 10))} className="w-5 h-5 bg-slate-100 rounded font-bold cursor-pointer">+</button>
@@ -2626,14 +3342,23 @@ export default function SpecialCardStudio({
               </div>
             );
           })() : (
-            /* CARDS MODE SHEET PREVIEW */
-            <div className="aspect-[1/1.4] bg-slate-100 border border-slate-300 rounded-lg p-3 flex flex-col items-center justify-center relative overflow-hidden shadow-inner">
-              <div className="absolute top-2 right-2 text-[9px] font-bold text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200 z-10">
-                {`A4 - ID SHEET (${gridMode === 'custom' ? `${cols}x${rows} Custom` : `${gridMode} Grid`})`}
+            /* PHOTO ALBUM INTERACTIVE SHEET PREVIEW */
+            <div
+              className="aspect-[1/1.4] bg-slate-100 border border-slate-300 rounded-lg p-3 flex flex-col items-center justify-center relative overflow-hidden shadow-inner select-none"
+              onClick={() => setSelectedPrintIds([])}
+            >
+              <div className="absolute top-2 right-2 text-[9px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200 z-10 pointer-events-none">
+                {`A4 - PHOTO ALBUM (${gridMode === 'custom' ? `${totalSlots} Custom ${cardWmm}×${cardHmm}mm` : gridMode === 'default' ? '5×2 Default (10)' : `${totalSlots} Grid`})`}
               </div>
+              {selectedPrintIds.length > 0 && (
+                <div className="absolute top-2 left-2 text-[9px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 z-10 pointer-events-none">
+                  {selectedPrintIds.length} selected • Drag to move • Ctrl+Click multi
+                </div>
+              )}
               <div
+                ref={a4SheetRef}
                 id="a4-special-sheet"
-                className="bg-white shadow-md border border-slate-200 rounded"
+                className="bg-white shadow-md border border-slate-200 rounded relative"
                 style={{
                   display: 'grid',
                   gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
@@ -2650,80 +3375,242 @@ export default function SpecialCardStudio({
                   transition: 'transform 0.15s ease'
                 }}
               >
-                {printQueue.length > 0 ? (
-                  <>
-                    {printQueue.slice(0, totalSlots).map((item, idx) => (
-                      <div
-                        key={item.id || idx}
-                        className="w-full h-full flex items-center justify-center overflow-hidden"
-                      >
-                        <div
-                          className="w-full aspect-[85.6/54] max-h-full bg-white border border-slate-300 rounded shadow-xs overflow-hidden p-[1px] flex items-center justify-center transition-all"
-                          style={{
-                            transform: `scale(${cardScale / 100})`,
-                            transformOrigin: 'center'
-                          }}
-                        >
-                          <img
-                            src={item.front || item.img}
-                            alt={item.name}
-                            className="w-full h-full object-cover rounded-[2px]"
-                          />
-                        </div>
-                      </div>
-                    ))}
-                    {Array.from({ length: Math.max(0, totalSlots - printQueue.length) }).map((_, i) => (
-                      <div
-                        key={`empty-${i}`}
-                        className="w-full h-full flex items-center justify-center overflow-hidden"
-                      >
-                        <div
-                          className="w-full aspect-[85.6/54] max-h-full bg-slate-50 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 font-semibold p-[1px]"
-                          style={{
-                            transform: `scale(${cardScale / 100})`,
-                            transformOrigin: 'center'
-                          }}
-                        >
-                          Card Slot {printQueue.length + i + 1}
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  Array.from({ length: totalSlots }).map((_, i) => (
+                {Array.from({ length: totalSlots }).map((_, slotIdx) => {
+                  const item = printQueue.find((p, idx) => (typeof p.slotIndex === 'number' ? p.slotIndex : idx) === slotIdx);
+                  const isHoveredTarget = hoverSlotIndex === slotIdx;
+                  const isSelected = item ? selectedPrintIds.includes(item.id) : false;
+                  const offsetX = item?.offsetX || 0;
+                  const offsetY = item?.offsetY || 0;
+                  const rotation = item?.rotation || 0;
+                  const isLocked = !!item?.isLocked;
+
+                  return (
                     <div
-                      key={`slot-${i}`}
-                      className="w-full h-full flex items-center justify-center overflow-hidden"
+                      key={`slot-${slotIdx}`}
+                      ref={(el) => { slotRefs.current[slotIdx] = el; }}
+                      className={`w-full h-full flex items-center justify-center relative rounded transition-colors ${
+                        isHoveredTarget ? 'bg-blue-50/90 ring-2 ring-blue-500/70' : ''
+                      }`}
+                      style={{ zIndex: isSelected ? 30 : 10 }}
                     >
+                      {/* Fixed Underlying Grid Slot Frame (Always stays visible as fixed grid) */}
                       <div
-                        className="w-full aspect-[85.6/54] max-h-full bg-slate-50 border border-dashed border-slate-300 rounded flex items-center justify-center text-[9px] text-slate-400 font-semibold p-[1px]"
+                        className={`w-full max-h-full border border-dashed flex items-center justify-center text-[9px] font-semibold p-[1px] pointer-events-none ${
+                          isHoveredTarget
+                            ? 'border-blue-500 bg-blue-50/50 text-blue-600'
+                            : 'border-slate-300 bg-slate-50/70 text-slate-400'
+                        }`}
                         style={{
+                          aspectRatio: `${cardWmm} / ${cardHmm}`,
+                          borderRadius: `${cornerRadius}px`,
                           transform: `scale(${cardScale / 100})`,
                           transformOrigin: 'center'
                         }}
                       >
-                        Card Slot {i + 1}
+                        {!item && `Slot ${slotIdx + 1}`}
                       </div>
+
+                      {/* Placed Card (snaps cleanly into fixed grid slots, zero top/side cropping) */}
+                      {item && (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (e.ctrlKey || e.metaKey) {
+                              setSelectedPrintIds((prev) =>
+                                prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+                              );
+                            } else {
+                              setSelectedPrintIds([item.id]);
+                            }
+                          }}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+                            const activeIds = (e.ctrlKey || e.metaKey)
+                              ? (selectedPrintIds.includes(item.id) ? selectedPrintIds : [...selectedPrintIds, item.id])
+                              : (selectedPrintIds.includes(item.id) ? selectedPrintIds : [item.id]);
+                            setSelectedPrintIds(activeIds);
+
+                            if (isLocked) return;
+
+                            const origOffsets = {};
+                            printQueue.forEach((p) => {
+                              if (activeIds.includes(p.id) && !p.isLocked) {
+                                origOffsets[p.id] = { x: p.offsetX || 0, y: p.offsetY || 0 };
+                              }
+                            });
+                            pointerActionRef.current = {
+                              mode: 'drag',
+                              primaryCardId: item.id,
+                              origSlotIndex: slotIdx,
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              origOffsets
+                            };
+                          }}
+                          className={`absolute w-full max-h-full bg-white shadow-xs transition-shadow ${
+                            isLocked
+                              ? 'cursor-default ring-2 ring-amber-500/80'
+                              : isSelected
+                              ? 'cursor-grab active:cursor-grabbing ring-2 ring-blue-600 shadow-lg'
+                              : 'cursor-grab active:cursor-grabbing border border-slate-300 hover:ring-1 hover:ring-blue-400'
+                          }`}
+                          style={{
+                            aspectRatio: `${cardWmm} / ${cardHmm}`,
+                            borderRadius: `${cornerRadius}px`,
+                            transform: `translate(${offsetX}px, ${offsetY}px) rotate(${rotation}deg) scale(${cardScale / 100})`,
+                            transformOrigin: 'center'
+                          }}
+                          title={isLocked ? 'Locked Card (Click to select & unlock)' : 'Drag to move to any slot • Click for Rotate / Lock / Delete'}
+                        >
+                          <img
+                            src={item.front || item.img}
+                            alt={item.name}
+                            className="w-full h-full object-fill pointer-events-none block"
+                            style={{ borderRadius: `${cornerRadius}px` }}
+                          />
+
+                          {/* Persistent Lock Indicator if Locked & not selected */}
+                          {isLocked && !isSelected && (
+                            <div
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPrintIds([item.id]);
+                              }}
+                              className="absolute top-1 right-1 w-4 h-4 rounded-full bg-amber-500 text-white shadow flex items-center justify-center z-30"
+                              title="Locked"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                            </div>
+                          )}
+
+                          {/* Selected Controls: 360° Drag Handle + Compact Action Pill (Rotate, Lock/Unlock, Delete) */}
+                          {isSelected && (
+                            <>
+                              {/* 360° Rotation Stem + Handle (only when unlocked) */}
+                              {!isLocked && (
+                                <div
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    const cardRect = e.currentTarget.parentElement.getBoundingClientRect();
+                                    pointerActionRef.current = {
+                                      mode: 'rotate',
+                                      cardId: item.id,
+                                      centerX: cardRect.left + cardRect.width / 2,
+                                      centerY: cardRect.top + cardRect.height / 2
+                                    };
+                                  }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={`Drag to rotate 360° (Current: ${rotation}°)`}
+                                  className="absolute -top-6 left-1/2 -translate-x-1/2 flex flex-col items-center cursor-grab active:cursor-grabbing z-40"
+                                >
+                                  <div className="w-4 h-4 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow border border-white flex items-center justify-center">
+                                    <RotateCw className="w-2.5 h-2.5" />
+                                  </div>
+                                  <div className="w-[1.5px] h-1.5 bg-blue-600"></div>
+                                </div>
+                              )}
+
+                              {/* Compact Top-Right Action Pill: Rotate (+90°), Lock/Unlock, Delete (×) */}
+                              <div
+                                onPointerDown={(e) => e.stopPropagation()}
+                                className="absolute -top-2.5 -right-2 flex items-center gap-0.5 bg-white/95 border border-slate-200 rounded-full px-1 py-0.5 shadow-md z-40"
+                              >
+                                {!isLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRotatePrintCard90(item.id);
+                                    }}
+                                    title="Rotate 90°"
+                                    className="w-4 h-4 rounded-full bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                                  >
+                                    <RotateCw className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleLockPrintCard(item.id);
+                                  }}
+                                  title={isLocked ? 'Unlock Card' : 'Lock Card (Prevent delete & move)'}
+                                  className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                                    isLocked
+                                      ? 'bg-amber-500 hover:bg-amber-600 text-white'
+                                      : 'bg-amber-50 hover:bg-amber-500 text-amber-600 hover:text-white'
+                                  }`}
+                                >
+                                  {isLocked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                                </button>
+                                {!isLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeletePrintCard(item.id);
+                                    }}
+                                    title="Remove card from slot"
+                                    className="w-4 h-4 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Angle Badge (shown when rotated) */}
+                              {rotation !== 0 && (
+                                <span
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isLocked) {
+                                      commitPrintQueue((prev) =>
+                                        prev.map((p) => (p.id === item.id ? { ...p, rotation: 0 } : p))
+                                      );
+                                    }
+                                  }}
+                                  title={isLocked ? `${rotation}°` : 'Click to reset rotation to 0°'}
+                                  className="absolute -bottom-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[8px] font-mono font-bold shadow cursor-pointer z-40 whitespace-nowrap"
+                                >
+                                  {rotation}°
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  ))
-                )}
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
 
-        {/* ================= CARDS MODE RIGHT CONTROLS ================= */}
+        {/* ================= PHOTO ALBUM RIGHT/BOTTOM CONTROLS ================= */}
         {activeMode === 'cards' && (
           <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-2xs space-y-3">
-            {/* Grid Layout Selector */}
+            {/* Grid Layout Selector (2, 4, 6, 8, Custom — Default 5x2 = 10) */}
             <div>
-              <label className="block text-xs font-bold text-slate-800 mb-2">Grid Layout</label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-xs font-bold text-slate-800">Grid Layout</label>
+                {gridMode !== 'default' && (
+                  <button
+                    type="button"
+                    onClick={() => setGridMode('default')}
+                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    Default (5×2)
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-5 gap-1.5">
                 {[
-                  { id: 'auto', label: 'Auto', icon: LayoutGrid },
-                  { id: '2', label: '2 Cards', icon: Layers },
-                  { id: '4', label: '4 Cards', icon: LayoutGrid },
-                  { id: '6', label: '6 Cards', icon: LayoutGrid },
+                  { id: '2', label: '2', icon: Layers },
+                  { id: '4', label: '4', icon: LayoutGrid },
+                  { id: '6', label: '6', icon: LayoutGrid },
+                  { id: '8', label: '8', icon: LayoutGrid },
                   { id: 'custom', label: 'Custom', icon: Settings }
                 ].map((item) => (
                   <button
@@ -2737,41 +3624,48 @@ export default function SpecialCardStudio({
                     }`}
                   >
                     <item.icon className="w-4 h-4" />
-                    <span className="text-[10px]">{item.label}</span>
+                    <span className="text-[10px] font-bold">{item.label}</span>
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Custom Rows/Cols if Custom Grid selected */}
+            {/* Custom Card Width, Height & Cards Per Page */}
             {gridMode === 'custom' && (
-              <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
+              <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs">
                 <div>
-                  <div className="flex items-center justify-between font-semibold text-slate-600 mb-1">
-                    <span>Rows:</span>
-                    <span className="font-bold text-blue-600 font-mono text-xs">{customRows}</span>
-                  </div>
+                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">Width (mm)</label>
                   <input
-                    type="range"
-                    min="1"
-                    max="6"
-                    value={customRows}
-                    onChange={(e) => setCustomRows(parseInt(e.target.value, 10))}
-                    className="w-full accent-blue-600 h-1 bg-slate-200 rounded cursor-pointer"
+                    type="number"
+                    min="20"
+                    max="200"
+                    step="0.5"
+                    value={customCardWidth}
+                    onChange={(e) => setCustomCardWidth(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between font-semibold text-slate-600 mb-1">
-                    <span>Cols:</span>
-                    <span className="font-bold text-blue-600 font-mono text-xs">{customCols}</span>
-                  </div>
+                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">Height (mm)</label>
                   <input
-                    type="range"
+                    type="number"
+                    min="20"
+                    max="280"
+                    step="0.5"
+                    value={customCardHeight}
+                    onChange={(e) => setCustomCardHeight(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">Cards / Page</label>
+                  <input
+                    type="number"
                     min="1"
-                    max="6"
-                    value={customCols}
-                    onChange={(e) => setCustomCols(parseInt(e.target.value, 10))}
-                    className="w-full accent-blue-600 h-1 bg-slate-200 rounded cursor-pointer"
+                    max="24"
+                    value={customCardsPerPage}
+                    onChange={(e) => setCustomCardsPerPage(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>

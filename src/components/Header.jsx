@@ -106,21 +106,21 @@ export default function Header({
       const res = await fetch('https://api.github.com/repos/digitalcybercafe2025-cloud/dccofficedelhi/releases/latest');
       if (res.ok) {
         const data = await res.json();
-        const tag = data.tag_name || data.name || 'v2.0.5';
+        const tag = data.tag_name || data.name || 'v2.0.6';
         const exeAsset = data.assets?.find((a) => a.name?.endsWith('.exe'));
         const dlUrl = exeAsset?.browser_download_url || data.html_url || 'https://github.com/digitalcybercafe2025-cloud/dccofficedelhi/releases/latest';
         const cleanTag = tag.replace(/^v/, '');
-        const cleanCurrent = '2.0.5';
+        const cleanCurrent = '2.0.6';
         const hasUpdate = cleanTag !== cleanCurrent && cleanTag > cleanCurrent;
 
         setUpdateInfo({
-          currentVersion: 'v2.0.5',
+          currentVersion: 'v2.0.6',
           latestVersion: tag.startsWith('v') ? tag : `v${tag}`,
           downloadUrl: dlUrl,
           releaseUrl: data.html_url || 'https://github.com/digitalcybercafe2025-cloud/dccofficedelhi/releases/latest',
           hasUpdate
         });
-        setOtaStatus(hasUpdate ? `New update (${tag}) available!` : 'You are on the latest version (v2.0.5)');
+        setOtaStatus(hasUpdate ? `New update (${tag}) available!` : 'You are on the latest version (v2.0.6)');
       } else {
         setOtaStatus('GitHub Release API active. Ready to download.');
       }
@@ -296,7 +296,7 @@ export default function Header({
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-800 leading-tight">Software Updates</div>
-                      <div className="text-[10px] text-slate-500">Installed: v2.0.5</div>
+                      <div className="text-[10px] text-slate-500">Installed: v2.0.6</div>
                     </div>
                   </div>
                   <button
