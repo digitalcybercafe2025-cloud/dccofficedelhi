@@ -74,7 +74,7 @@
       {
         "provider": "github",
         "owner": "digitalcybercafe2025-cloud",
-        "repo": "dccofficedelhi"
+        "repo": "dcc-releases"
       }
     ],
     "asar": true,
